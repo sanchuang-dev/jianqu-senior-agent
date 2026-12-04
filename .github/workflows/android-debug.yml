@@ -6,6 +6,11 @@ on:
   push:
     branches: [dev, test, prod]
   workflow_dispatch:
+    inputs:
+      publish_prod:
+        description: Publish a verified, signed prod HEAD to GitHub Releases (requires approval)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,6 +24,9 @@ jobs:
     if: github.event_name == 'pull_request' || (github.repository == 'sanchuang-dev/jianqu-senior-agent' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/test' || github.ref == 'refs/heads/prod'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      candidate: ${{ steps.plan.outputs.candidate }}
+      artifact: ${{ steps.plan.outputs.artifact }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,6 +47,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: python3 scripts/ci/android_build.py prepare
       - name: Prepare branch build
+        id: plan
         if: github.event_name != 'pull_request'
         env:
           JIANQU_TEST_API_BASE_URL: ${{ vars.JIANQU_TEST_API_BASE_URL }}
@@ -52,9 +61,79 @@ jobs:
           bash ./gradlew --no-daemon --max-workers=2 "${tasks[@]}" --console=plain
       - name: Validate APKs and record build metadata
         run: python3 scripts/ci/android_build.py collect
+      - name: Verify signing with ephemeral test key (PR only)
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/ci/android_sign.py self-test
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.JIANQU_ARTIFACT_NAME }}
           path: build/ci-delivery/
           retention-days: 7
           if-no-files-found: error
+
+  sign:
+    needs: build
+    if: needs.build.outputs.candidate == 'true' && github.event_name != 'pull_request' && (github.ref_name != 'prod' || (github.event_name == 'workflow_dispatch' && inputs.publish_prod == true))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: jianqu-${{ github.ref_name }}
+    outputs:
+      ready: ${{ steps.sign.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - run: sdkmanager --install 'build-tools;35.0.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: build/candidate
+      - name: Sign candidate and verify pinned certificate
+        id: sign
+        env:
+          JIANQU_KEYSTORE_B64: ${{ secrets.JIANQU_KEYSTORE_B64 }}
+          JIANQU_KEYSTORE_PASSWORD: ${{ secrets.JIANQU_KEYSTORE_PASSWORD }}
+          JIANQU_KEY_ALIAS: ${{ secrets.JIANQU_KEY_ALIAS }}
+          JIANQU_KEY_PASSWORD: ${{ secrets.JIANQU_KEY_PASSWORD }}
+          JIANQU_SIGNER_SHA256: ${{ vars.JIANQU_SIGNER_SHA256 }}
+        run: python3 scripts/ci/android_sign.py sign
+      - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.ready == 'true'
+        with:
+          name: jianqu-signed-${{ github.ref_name }}-${{ github.sha }}
+          path: build/signed/
+          retention-days: 14
+          if-no-files-found: error
+
+  publish-prod:
+    needs: [build, sign]
+    if: github.repository == 'sanchuang-dev/jianqu-senior-agent' && github.ref == 'refs/heads/prod' && github.event_name == 'workflow_dispatch' && inputs.publish_prod == true && needs.sign.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: jianqu-prod-release
+    permissions:
+      contents: write
+    concurrency:
+      group: jianqu-production-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: jianqu-signed-prod-${{ github.sha }}
+          path: build/signed
+      - name: Publish only verified current prod
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JIANQU_SIGNER_SHA256: ${{ vars.JIANQU_SIGNER_SHA256 }}
+          JIANQU_RELEASE_ENABLED: ${{ vars.JIANQU_RELEASE_ENABLED }}
+        run: python3 scripts/ci/android_release.py
