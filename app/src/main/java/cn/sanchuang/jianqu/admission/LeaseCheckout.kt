@@ -61,6 +61,7 @@ internal interface LeaseCheckout {
     val limitedWaitSeconds: Long get() = 0
 
     /** Attach the visible renderer and load plans at most once per gate visit. */
+    fun observe(changed: () -> Unit) = Unit
     fun load(changed: () -> Unit)
     fun choose(planId: String)
     fun start()

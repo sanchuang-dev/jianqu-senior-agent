@@ -111,9 +111,11 @@ internal class RemoteCheckout(
         }
     }
 
+    override fun observe(changed: () -> Unit) { this.changed = changed }
+
     override fun load(changed: () -> Unit) {
-        this.changed = changed
-        if (!usable()) return
+        observe(changed)
+        if (!usable() || now() < retryAt) return
         val entry = saved()
         if (storageFailed) return
         when (entry) {
@@ -163,7 +165,7 @@ internal class RemoteCheckout(
     }
 
     override fun choose(planId: String) {
-        if (!usable() || saved() != null || (phase != CheckoutPhase.READY && phase != CheckoutPhase.FAILED && phase != CheckoutPhase.TIMED_OUT && phase != CheckoutPhase.CANCELLED && phase != CheckoutPhase.CLOSED)) return
+        if (!usable() || saved() != null || storageFailed || (phase != CheckoutPhase.READY && phase != CheckoutPhase.FAILED && phase != CheckoutPhase.TIMED_OUT && phase != CheckoutPhase.CANCELLED && phase != CheckoutPhase.CLOSED)) return
         selectedPlan = plans.firstOrNull { it.planId == planId } ?: selectedPlan
         notifyChanged()
     }
@@ -202,6 +204,8 @@ internal class RemoteCheckout(
     private fun create(entry: RentalOrderJournal.Pending) {
         if (!usable() || now() < retryAt) return
         val epoch = ++requestEpoch
+        fulfilledNotified = false
+        order = null
         phase = CheckoutPhase.CREATING
         message = null
         notifyChanged()
@@ -227,9 +231,11 @@ internal class RemoteCheckout(
 
     override fun refresh() {
         if (!usable()) return
+        val entry = saved()
+        if (storageFailed) return
         val current = order
-        if (current == null) {
-            when (val entry = saved()) {
+        if (current == null || entry is RentalOrderJournal.Pending) {
+            when (entry) {
                 is RentalOrderJournal.Active -> fetchOrder(entry.orderId, quiet = false)
                 is RentalOrderJournal.Pending -> recover(entry)
                 null -> if (!storageFailed) fetchPlans()
@@ -256,7 +262,8 @@ internal class RemoteCheckout(
                         limit(result)
                         if (!quiet || result.reason == RentalFailure.LIMITED) message = failureHint(result.reason)
                         if (order == null) phase = CheckoutPhase.UNAVAILABLE
-                        else if (phase == CheckoutPhase.CONFIRMING) phase = CheckoutPhase.PENDING
+                        else if (phase == CheckoutPhase.CONFIRMING) phase = if (order?.paymentState == "paid") CheckoutPhase.PAID_PENDING else CheckoutPhase.PENDING
+                        schedulePoll()
                     }
                 }
                 notifyChanged()
@@ -265,7 +272,7 @@ internal class RemoteCheckout(
     }
 
     override fun cancel() {
-        if (!usable() || now() < retryAt) return
+        if (!usable() || now() < retryAt || phase != CheckoutPhase.PENDING) return
         val current = order ?: return
         if (current.orderState != "open" || current.paymentState == "paid") return
         phase = CheckoutPhase.CONFIRMING
@@ -282,6 +289,7 @@ internal class RemoteCheckout(
                         limit(result)
                         phase = CheckoutPhase.PENDING
                         if (message == null) message = failureHint(result.reason)
+                        schedulePoll()
                     }
                 }
                 notifyChanged()
@@ -310,6 +318,7 @@ internal class RemoteCheckout(
                             phase = CheckoutPhase.PENDING
                             if (message == null) message = "支付确认结果不明，请刷新订单状态，勿重复付款。"
                         }
+                        schedulePoll()
                     }
                 }
                 notifyChanged()
@@ -321,9 +330,12 @@ internal class RemoteCheckout(
     private fun apply(value: RentalOrderView) {
         val terminal = value.paymentState == "pending" && (value.orderState == "cancelled" || value.orderState == "closed") ||
             value.fulfillmentState == "fulfilled" && value.orderState == "closed"
-        if (!(terminal && saved() == null && order?.orderId == value.orderId) &&
+        val previous = saved()
+        if (storageFailed) return
+        if (!(terminal && previous == null && order?.orderId == value.orderId) &&
             !persist { journal.accept(value.orderId, terminal) }) { storageFailure(); return }
         order = value
+        limitedWaitSeconds = 0
         message = null
         phase = when {
             value.fulfillmentState == "fulfilled" -> CheckoutPhase.FULFILLED
@@ -342,6 +354,7 @@ internal class RemoteCheckout(
     }
 
     override fun foreground() {
+        if (closed || foreground) return
         foreground = true
         if (phase != CheckoutPhase.IDLE && !storageFailed) {
             when (val entry = saved()) {

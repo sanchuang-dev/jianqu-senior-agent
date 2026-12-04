@@ -136,6 +136,7 @@ internal class LeaseGateView(private val activity: Activity) {
         if (pairing != null) {
             pairingCard(card, pairing, submitPairing, confirmPairingReset)
         } else if (rentalPage && checkout != null) {
+            checkout.observe(changed)
             if (checkout.phase == CheckoutPhase.IDLE) checkout.load(changed)
             rental(card, checkout, state, changed, retry)
         } else {
