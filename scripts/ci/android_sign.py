@@ -126,6 +126,7 @@ def export():
     (out / "SHA256SUMS.txt").write_text(meta["apk"]["sha256"] + "  " + name + "\n", encoding="utf-8")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
         f.write("ready=true\n")
+        f.write("signer=" + actual + "\n")
     print("Stable signature verified; signed artifact ready for approved distribution.")
 
 

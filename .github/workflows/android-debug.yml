@@ -80,8 +80,7 @@ jobs:
     outputs:
       ready: ${{ steps.sign.outputs.ready }}
       artifact: jianqu-signed-${{ github.ref_name }}-${{ github.sha }}-a${{ github.run_attempt }}
-      artifact-id: ${{ steps.signed.outputs.artifact-id }}
-      artifact-digest: ${{ steps.signed.outputs.artifact-digest }}
+      signer: ${{ steps.sign.outputs.signer }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -108,7 +107,6 @@ jobs:
           JIANQU_SIGNER_SHA256: ${{ vars.JIANQU_SIGNER_SHA256 }}
         run: python3 scripts/ci/android_sign.py sign
       - uses: actions/upload-artifact@v4
-        id: signed
         if: steps.sign.outputs.ready == 'true'
         with:
           name: jianqu-signed-${{ github.ref_name }}-${{ github.sha }}-a${{ github.run_attempt }}
@@ -142,31 +140,40 @@ jobs:
           JIANQU_RELEASE_ENABLED: ${{ vars.JIANQU_RELEASE_ENABLED }}
         run: python3 scripts/ci/android_release.py
 
-  dispatch-proto:
+  publish-proto:
     needs: [build, sign]
     if: github.repository == 'sanchuang-dev/jianqu-senior-agent' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/test') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.sign.outputs.ready == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     environment: jianqu-proto-distribution
+    concurrency:
+      group: jianqu-proto-publication
+      cancel-in-progress: false
     steps:
-      - name: Dispatch only the pinned Proto receiver
-        shell: bash
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - run: sdkmanager --install 'build-tools;35.0.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.sign.outputs.artifact }}
+          path: build/signed
+      - name: Install SSH transport
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends sshpass
+      - name: Publish only signed current Dev/Test candidate
         env:
-          GH_TOKEN: ${{ secrets.JIANQU_PROTO_DISPATCH_TOKEN }}
-          ENABLED: ${{ vars.JIANQU_PROTO_DISPATCH_ENABLED }}
-          ARTIFACT_ID: ${{ needs.sign.outputs.artifact-id }}
-          ARTIFACT_DIGEST: ${{ needs.sign.outputs.artifact-digest }}
-        run: |
-          set -euo pipefail
-          if [[ "$ENABLED" != true ]]; then
-            echo "Proto handoff blocked: receiver not enabled. Signed artifact retained." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          [[ -n "$GH_TOKEN" && "$ARTIFACT_ID" =~ ^[0-9]+$ && "$ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$GITHUB_REF_NAME" == dev || "$GITHUB_REF_NAME" == test ]]
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
-          gh workflow run deploy-jianqu-channel.yml --repo sanchuang-dev/proto-infra --ref prod \
-            -f channel="$GITHUB_REF_NAME" -f source_sha="$GITHUB_SHA" \
-            -f run_id="$GITHUB_RUN_ID" -f run_attempt="$GITHUB_RUN_ATTEMPT" \
-            -f artifact_id="$ARTIFACT_ID" -f artifact_digest="$ARTIFACT_DIGEST" -f publish=true
-          echo "Proto receiver dispatched; actual publication must be verified in proto-infra." >> "$GITHUB_STEP_SUMMARY"
+          GH_TOKEN: ${{ github.token }}
+          JIANQU_PROTO_PUBLISH_ENABLED: ${{ vars.JIANQU_PROTO_PUBLISH_ENABLED }}
+          JIANQU_EXPECTED_SIGNER: ${{ needs.sign.outputs.signer }}
+          SSH_HOST: ${{ secrets.PROTO_SERVER_A_HOST }}
+          SSH_USER: ${{ secrets.PROTO_SERVER_A_USER }}
+          SSH_PORT: ${{ secrets.PROTO_SERVER_A_PORT }}
+          SSHPASS: ${{ secrets.PROTO_SERVER_A_PASSWORD }}
+        run: python3 scripts/ci/publish_proto.py
