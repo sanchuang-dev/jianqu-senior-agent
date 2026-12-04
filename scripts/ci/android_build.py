@@ -95,12 +95,16 @@ def prepare():
                       os.getenv(TEST, ""), os.getenv(PROD, ""))
     PLAN.parent.mkdir(parents=True, exist_ok=True)
     PLAN.write_text(json.dumps(plan), encoding="utf-8")
-    name = "jianqu-" + (plan["branch"] or "pr-quality") + ("-configuration-blocked" if plan["mode"] == "branch" and not plan["configurationReady"] else "") + "-" + os.environ["GITHUB_SHA"]
+    name = "jianqu-" + (plan["branch"] or "pr-quality") + ("-configuration-blocked" if plan["mode"] == "branch" and not plan["configurationReady"] else "") + "-" + os.environ["GITHUB_SHA"] + "-a" + os.environ["GITHUB_RUN_ATTEMPT"]
     # Only canonical public origins, never raw variable text, cross step boundaries.
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
         for key, value in ((TEST, plan["test"]), (PROD, plan["prod"]),
+                           ("JIANQU_CI_VERSION_CODE", str(10000 + int(os.environ["GITHUB_RUN_NUMBER"])) if plan["mode"] == "branch" else ""),
                            ("JIANQU_GRADLE_TASKS", tasks(plan["variants"])), ("JIANQU_ARTIFACT_NAME", name)):
             f.write(key + "=" + value + "\n")
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+        f.write("candidate=" + str(plan["mode"] == "branch" and plan["configurationReady"]).lower() + "\n")
+        f.write("artifact=" + name + "\n")
     if plan["mode"] == "branch" and not plan["configurationReady"]:
         print("::warning::Required API origin missing; quality build only; no APK will be exported.")
 
@@ -143,6 +147,8 @@ def inspect_apk(plan, variant, sha):
     package, version_code, version_name = m[1], int(m[2]), m[3]
     check(package == expected_package and version_code == element["versionCode"] and version_name == element["versionName"], "Manifest and Gradle output disagree")
     check(string_field(source, "VERSION_NAME") == version_name, "Unexpected generated version")
+    if plan["mode"] == "branch":
+        check(version_code == 10000 + int(os.environ["GITHUB_RUN_NUMBER"]), "Unexpected CI version code")
     with zipfile.ZipFile(apk) as z:
         dex = b"".join(z.read(n) for n in z.namelist() if re.fullmatch(r"classes[0-9]*\.dex", n))
         check(bool(dex), "APK has no DEX")
@@ -205,7 +211,7 @@ def collect():
         f.write("## Android build evidence\n\n")
         for r in results:
             f.write("- " + r["identity"] + ": " + r["status"] + "; " + r["applicationId"] + "; version " + r["versionName"] + "\n")
-        f.write("\nCI-01 candidates only; no distribution, stable signing or release authorization.\n")
+        f.write("\nBuild candidates only; separate signing and distribution gates apply.\n")
 
 
 if __name__ == "__main__":

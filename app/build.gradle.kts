@@ -27,7 +27,10 @@ android {
         applicationId = "cn.sanchuang.jianqu"
         minSdk = 30
         targetSdk = 33
-        versionCode = 4
+        versionCode = providers.environmentVariable("JIANQU_CI_VERSION_CODE").orNull?.takeIf { it.isNotBlank() }?.let {
+            require(it.matches(Regex("[0-9]+")))
+            it.toInt().also { code -> require(code in 10001..2100000000) }
+        } ?: 4
         versionName = "0.2.2-preview"
         buildConfigField("String", "TEST_API_BASE_URL", "\"\"")
         buildConfigField("String", "PROD_API_BASE_URL", "\"\"")

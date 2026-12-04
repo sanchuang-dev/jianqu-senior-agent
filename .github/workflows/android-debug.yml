@@ -6,6 +6,11 @@ on:
   push:
     branches: [dev, test, prod]
   workflow_dispatch:
+    inputs:
+      publish_prod:
+        description: Publish a verified, signed prod HEAD to GitHub Releases (requires approval)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,6 +24,9 @@ jobs:
     if: github.event_name == 'pull_request' || (github.repository == 'sanchuang-dev/jianqu-senior-agent' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/test' || github.ref == 'refs/heads/prod'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      candidate: ${{ steps.plan.outputs.candidate }}
+      artifact: ${{ steps.plan.outputs.artifact }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,6 +47,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: python3 scripts/ci/android_build.py prepare
       - name: Prepare branch build
+        id: plan
         if: github.event_name != 'pull_request'
         env:
           JIANQU_TEST_API_BASE_URL: ${{ vars.JIANQU_TEST_API_BASE_URL }}
@@ -52,9 +61,112 @@ jobs:
           bash ./gradlew --no-daemon --max-workers=2 "${tasks[@]}" --console=plain
       - name: Validate APKs and record build metadata
         run: python3 scripts/ci/android_build.py collect
+      - name: Verify signing with ephemeral test key (PR only)
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/ci/android_sign.py self-test
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.JIANQU_ARTIFACT_NAME }}
           path: build/ci-delivery/
           retention-days: 7
           if-no-files-found: error
+
+  sign:
+    needs: build
+    if: needs.build.outputs.candidate == 'true' && github.event_name != 'pull_request' && (github.ref_name != 'prod' || (github.event_name == 'workflow_dispatch' && inputs.publish_prod == true))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: jianqu-${{ github.ref_name }}
+    outputs:
+      ready: ${{ steps.sign.outputs.ready }}
+      artifact: jianqu-signed-${{ github.ref_name }}-${{ github.sha }}-a${{ github.run_attempt }}
+      artifact-id: ${{ steps.signed.outputs.artifact-id }}
+      artifact-digest: ${{ steps.signed.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - run: sdkmanager --install 'build-tools;35.0.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: build/candidate
+      - name: Sign candidate and verify pinned certificate
+        id: sign
+        env:
+          JIANQU_KEYSTORE_B64: ${{ secrets.JIANQU_KEYSTORE_B64 }}
+          JIANQU_KEYSTORE_PASSWORD: ${{ secrets.JIANQU_KEYSTORE_PASSWORD }}
+          JIANQU_KEY_ALIAS: ${{ secrets.JIANQU_KEY_ALIAS }}
+          JIANQU_KEY_PASSWORD: ${{ secrets.JIANQU_KEY_PASSWORD }}
+          JIANQU_SIGNER_SHA256: ${{ vars.JIANQU_SIGNER_SHA256 }}
+        run: python3 scripts/ci/android_sign.py sign
+      - uses: actions/upload-artifact@v4
+        id: signed
+        if: steps.sign.outputs.ready == 'true'
+        with:
+          name: jianqu-signed-${{ github.ref_name }}-${{ github.sha }}-a${{ github.run_attempt }}
+          path: build/signed/
+          retention-days: 14
+          if-no-files-found: error
+
+  publish-prod:
+    needs: [build, sign]
+    if: github.repository == 'sanchuang-dev/jianqu-senior-agent' && github.ref == 'refs/heads/prod' && github.event_name == 'workflow_dispatch' && inputs.publish_prod == true && needs.sign.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: jianqu-prod-release
+    permissions:
+      contents: write
+    concurrency:
+      group: jianqu-production-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.sign.outputs.artifact }}
+          path: build/signed
+      - name: Publish only verified current prod
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JIANQU_SIGNER_SHA256: ${{ vars.JIANQU_SIGNER_SHA256 }}
+          JIANQU_RELEASE_ENABLED: ${{ vars.JIANQU_RELEASE_ENABLED }}
+        run: python3 scripts/ci/android_release.py
+
+  dispatch-proto:
+    needs: [build, sign]
+    if: github.repository == 'sanchuang-dev/jianqu-senior-agent' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/test') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.sign.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: jianqu-proto-distribution
+    steps:
+      - name: Dispatch only the pinned Proto receiver
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.JIANQU_PROTO_DISPATCH_TOKEN }}
+          ENABLED: ${{ vars.JIANQU_PROTO_DISPATCH_ENABLED }}
+          ARTIFACT_ID: ${{ needs.sign.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ needs.sign.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          if [[ "$ENABLED" != true ]]; then
+            echo "Proto handoff blocked: receiver not enabled. Signed artifact retained." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ -n "$GH_TOKEN" && "$ARTIFACT_ID" =~ ^[0-9]+$ && "$ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$GITHUB_REF_NAME" == dev || "$GITHUB_REF_NAME" == test ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          gh workflow run deploy-jianqu-channel.yml --repo sanchuang-dev/proto-infra --ref prod \
+            -f channel="$GITHUB_REF_NAME" -f source_sha="$GITHUB_SHA" \
+            -f run_id="$GITHUB_RUN_ID" -f run_attempt="$GITHUB_RUN_ATTEMPT" \
+            -f artifact_id="$ARTIFACT_ID" -f artifact_digest="$ARTIFACT_DIGEST" -f publish=true
+          echo "Proto receiver dispatched; actual publication must be verified in proto-infra." >> "$GITHUB_STEP_SUMMARY"

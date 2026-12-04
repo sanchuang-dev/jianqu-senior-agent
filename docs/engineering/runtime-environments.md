@@ -65,7 +65,7 @@ DeviceAccessSource.current() 应只读内存快照；真实 refresh 改为异步
 | [ENV-03A #52](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/52) | 已确认 R2；HTTPS、配对、安全凭证、未知结果恢复 | 已通过 PR #53 合入 dev；HTTPS transport、配对 UI、Keystore 和异常恢复；201 仅保存凭证，准入交由 03B |
 | [ENV-03B #54](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/54) | 依赖已合入的 03A PR #53；真实准入与撤销、生命周期 | 已实现真实 GET、可信快照、停用与撤销、前台单一刷新及单调到期，补齐内页准入与请求超时；四变体和 Android 隔离验证、实际断网恢复、60/75 秒及横竖屏证据见 #54 与关联 PR。真实 TLS/后端响应和真实授权内页端到端留 03C/后续租赁验收，不得以假租约放行 |
 | [CI-01 #56](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/56) | 三分支 GitHub 构建与地址门禁 | 统一质量检查、分环境候选 APK 与实际构建元数据；不分发 |
-| CI-02 | 稳定签名与分发 | Dev/Test 到 Proto 下载站，Prod 到 GitHub Releases；独立授权 |
+| [CI-02 #58](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/58) | 稳定签名与分发 | Dev/Test 到 Proto 下载站，Prod 到 GitHub Releases；独立授权 |
 | ENV-03C（双方） | 依赖 A/B、DEVICE-01C 与真实受控 TEST HTTPS | 实际 Android TLS/配对/NOT_RENTED/撤销恢复；记录双方 SHA，不要求虚构 ACTIVE |
 | RENT-01（独立合同） | 依赖真实设备身份与准入；服务端套餐、订单、租约及履约 | TEST 使用服务端模拟渠道完成真实订单/持久化/履约；客户端不决定支付结果或租赁授权 |
 | PAY-01（独立合同） | 依赖租赁订单/履约及商户资质、Native 支付合同 | 微信真实支付仅经维护者授权；独立验收资金、退款及异常恢复 |
@@ -95,3 +95,13 @@ JVM：环境选择白名单、非法持久化值处理（Dev 安全回到初始 
 GitHub Actions 是标准 APK 构建来源，Windows 仅承担设备运行验收。`.github/workflows/android-debug.yml` 复用同一 runner、SDK、Gradle 缓存与 `scripts/ci/android_build.py`；PR 无真实地址、检查四变体并只输出元数据；受信任 dev/test/prod 的 push 或 dispatch 只检查并构建对应 localDevelopment/protoTest/release。其他分支不得通过手工输入伪装交付。仓库 Actions Variables `JIANQU_TEST_API_BASE_URL` 与 `JIANQU_PROD_API_BASE_URL` 为公开 origin，严格校验、不允许保留示例域名或同 origin。Dev 可缺地址，默认 MOCK；Test/Prod 缺目标地址仅构建质量证据，输出 configuration-blocked 元数据，不导出 APK。Test/Prod 仅嵌入各自地址。非法配置直接失败。
 
 候选 artifact 附 build-meta.json（实际 Manifest 包 ID、版本、编译身份/地址、Git SHA、运行号、UTC、APK SHA256、签名校验及证书指纹）和 SHA256SUMS.txt；PR/配置阻塞只留元数据。Test/Prod 检查历史可写租赁 Mock、演示 QR、Android 测试代码不在 APK。CI-01 不签发稳定密钥：Dev/Test 仍为 runner debug 签名候选，Prod 为 unsigned candidate；所有产物 distributionReady=false。CI-02 实现稳定签名后，Dev/Test 各自分发至 https://proto.3cgroup.cn/d/，Prod 仅通过批准的正式发布进入 GitHub Releases；不直接从 PR、feat 或 main 发布。历史 Preview Release 保留，新的环境代码不得使用旧 preview tag 发布路径。未配正式地址、签名及发布授权不交付。
+
+### 7.2 CI-02 签名与分发合同
+
+`android-debug.yml` 质量 job 不接触签名秘密。分支候选包按同一次 run ID/attempt/commit 验证后，由独立签名 job 读取 `jianqu-dev` / `jianqu-test` / `jianqu-prod` Environment 下 `JIANQU_KEYSTORE_B64`、`JIANQU_KEYSTORE_PASSWORD`、`JIANQU_KEY_ALIAS`、`JIANQU_KEY_PASSWORD` Secrets 与 `JIANQU_SIGNER_SHA256` Variable（64 位十六进制）。各环境独立长期 PKCS12 key，需由维护者安全生成、备份、配置，禁止自动轮换。缺全部配置仅阻塞签名，部分缺失或证书不匹配直接失败。PR 用临时 key 验证签名和 payload 不变，不上传测试签名包。GitHub 分支构建 versionCode 为 10000 + 同工作流 run_number（重试保持相同）；不可重置工作流计数或无序发布旧候选，正常本地构建维持原版本。原临时 debug 签名安装可能需一次卸载迁移，不擅自删除设备数据。
+
+签名后 `jianqu-signed-{dev|test|prod}-{sha}-a{attempt}` artifact 包含同名 `jianqu-{identity}.apk`、最终 build-meta.json 与 SHA256SUMS.txt，distributionReady 表示稳定签名候选可进入分发检查，不等于上线。Dev/Test 不创建 GitHub Release；由 proto-infra prod-only 授权 dispatch 接收同一成功 run 的固定 artifact，独立校验 branch、commit、run、identity、package、证书 pin、hash、versionCode 后才写 /d/ 独立渠道；接收端尚待改造，禁止复用旧 preview Release 中转或复制服务器 SSH Secrets。
+
+Prod 仅 `workflow_dispatch` 于 prod 且 publish_prod=true、签名成功、`jianqu-prod-release` 环境配置 `JIANQU_RELEASE_ENABLED=true` 与相同证书 pin、完成保护审批、非 preview 正式版本名、当前 prod HEAD 与单调 versionCode 检查后创建带三个资产的 draft，成功后公开；不覆盖旧 Release。需要在 GitHub 配置环境分支限制、生产 reviewer 与默认分支 workflow_dispatch 注册后才可实发。尚无真实签名、域名、下载站接收端或发布授权，不能宣称完成实发。
+
+Proto 自动交接 sender 已实现但默认关闭：`jianqu-proto-distribution` 环境中的 `JIANQU_PROTO_DISPATCH_ENABLED=true` 仅在接收端完成验收后启用；`JIANQU_PROTO_DISPATCH_TOKEN` 只授予 `proto-infra` Actions write。固定 dispatch `deploy-jianqu-channel.yml` ref prod，输入 publish=true/channel/source_sha/run_id/run_attempt/artifact_id/artifact_digest。接收端需要独立 Actions read 凭证获取 Launcher artifact（无需 source write），先等待该 producer run 成功结束，再校验工作流 path、事件 push/dispatch、真实 branch、commit、attempt、artifact ID/name/digest、ZIP 内严格三个文件、meta 与 APK signer pin/sha/size/package/versionCode；拒绝低版本覆盖和 stale HEAD；分别更新 /d/ 下 Dev/Test，不修改 Chromium/历史 Preview，不把派发成功当作发布成功。接收端未部署，禁止开启 sender。整次 workflow 重跑保证同一 attempt，禁止旧 attempt 产物混用。
