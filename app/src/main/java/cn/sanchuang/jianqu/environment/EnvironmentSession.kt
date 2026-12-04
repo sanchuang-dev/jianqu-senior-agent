@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import cn.sanchuang.jianqu.admission.CheckoutPhase
+import cn.sanchuang.jianqu.admission.busy
 import cn.sanchuang.jianqu.admission.DeviceAccess
 import cn.sanchuang.jianqu.admission.DeviceAccessEnvironment
 import cn.sanchuang.jianqu.admission.DeviceAccessSource
@@ -48,7 +49,8 @@ internal class EnvironmentSession private constructor(context: Context) {
     }
 
     fun switch(target: RuntimeEnvironment): String? {
-        val pending = services.checkout()?.phase == CheckoutPhase.PENDING
+        val phase = services.checkout()?.phase
+        val pending = phase == CheckoutPhase.PENDING || phase?.busy == true
         selection.rejection(target, pending)?.let { return it }
         if (target == environment) return null
         if (services.pairing()?.submitting == true) return "设备配对正在提交，请等待结果后再切换环境"

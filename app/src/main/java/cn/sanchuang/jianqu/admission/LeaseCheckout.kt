@@ -1,35 +1,73 @@
 package cn.sanchuang.jianqu.admission
 
-import android.app.Activity
-import android.view.View
+/**
+ * Server-owned rental facts. RENT-01 has no production price policy; plans carry
+ * [testOnly] and a simulated payment channel so the UI can never imply real money.
+ */
+internal data class RentalPlanView(
+    val planId: String,
+    val code: String,
+    val name: String,
+    val termMonths: Int,
+    val amountCents: Long,
+    val testOnly: Boolean
+)
 
-internal enum class LeaseTerm(val months: Int, val label: String) {
-    MONTH(1, "月付"), QUARTER(3, "季付"), HALF_YEAR(6, "半年付"), YEAR(12, "年付");
-    // Demonstration amounts only; production price must be returned by the order service.
-    val exampleAmountYuan: Int get() = 180 * months
+internal data class RentalPaymentView(
+    val intentId: String,
+    val simulated: Boolean,
+    val state: String,
+    val expiresAt: Long
+)
+
+internal data class RentalLeaseView(val startsAt: Long, val endsAt: Long)
+
+internal data class RentalOrderView(
+    val orderId: String,
+    val orderState: String,
+    val paymentState: String,
+    val fulfillmentState: String,
+    val planName: String,
+    val termMonths: Int,
+    val amountCents: Long,
+    val expiresAt: Long,
+    val deviceAssetCode: String,
+    val deviceDisplayName: String,
+    val payment: RentalPaymentView?,
+    val lease: RentalLeaseView?
+)
+
+internal enum class CheckoutPhase {
+    IDLE, LOADING, UNAVAILABLE, READY, CREATING, PENDING, CONFIRMING, PAID_PENDING,
+    FULFILLED, PAYMENT_EXCEPTION, FAILED, TIMED_OUT, CANCELLED, CLOSED
 }
 
-internal enum class CheckoutPhase { IDLE, PENDING, FAILED, TIMED_OUT, CANCELLED, CONFIRMED }
-internal enum class CheckoutEvent { START, CANCEL, FAIL, TIMEOUT, CONFIRM, RECHECK }
+internal val CheckoutPhase.busy: Boolean
+    get() = this == CheckoutPhase.CREATING || this == CheckoutPhase.CONFIRMING
 
-internal fun CheckoutPhase.transition(event: CheckoutEvent): CheckoutPhase = when {
-    event == CheckoutEvent.START && this != CheckoutPhase.PENDING && this != CheckoutPhase.CONFIRMED -> CheckoutPhase.PENDING
-    this == CheckoutPhase.PENDING -> when (event) {
-        CheckoutEvent.CANCEL -> CheckoutPhase.CANCELLED
-        CheckoutEvent.FAIL -> CheckoutPhase.FAILED
-        CheckoutEvent.TIMEOUT -> CheckoutPhase.TIMED_OUT
-        CheckoutEvent.CONFIRM -> CheckoutPhase.CONFIRMED
-        else -> this
-    }
-    else -> this
-}
+internal val CheckoutPhase.finished: Boolean
+    get() = this == CheckoutPhase.FULFILLED || this == CheckoutPhase.PAYMENT_EXCEPTION
 
+/**
+ * Presentation-only checkout. It never grants access; only a fresh server
+ * admission snapshot can do that.
+ */
 internal interface LeaseCheckout {
-    val term: LeaseTerm
     val phase: CheckoutPhase
-    fun choose(term: LeaseTerm)
+    val plans: List<RentalPlanView>
+    val selectedPlan: RentalPlanView?
+    val order: RentalOrderView?
+    val message: String?
+    val limitedWaitSeconds: Long get() = 0
+
+    /** Attach the visible renderer and load plans at most once per gate visit. */
+    fun load(changed: () -> Unit)
+    fun choose(planId: String)
     fun start()
+    fun refresh()
     fun cancel()
-    fun recheck()
-    fun developmentActions(activity: Activity, changed: () -> Unit): View? = null
+    /** Explicit TEST provider simulation; never a client assertion of payment. */
+    fun simulate(): Boolean
+    fun foreground() = Unit
+    fun background() = Unit
 }

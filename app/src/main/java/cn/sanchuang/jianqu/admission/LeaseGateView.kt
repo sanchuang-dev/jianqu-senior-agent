@@ -122,7 +122,7 @@ internal class LeaseGateView(private val activity: Activity) {
             }
         }
         val rentalPage = state == DeviceAccess.NOT_RENTED || state == DeviceAccess.EXPIRED
-        val pending = rentalPage && checkout?.phase == CheckoutPhase.PENDING
+        val pending = rentalPage && checkout?.phase in setOf(CheckoutPhase.PENDING, CheckoutPhase.CONFIRMING, CheckoutPhase.PAID_PENDING, CheckoutPhase.FULFILLED)
         val intro = welcome(state, pending, checkout != null, environmentLabel, pairing)
         val card = column().apply {
             val padding = dp(if (wide) 18 else 20)
@@ -136,7 +136,8 @@ internal class LeaseGateView(private val activity: Activity) {
         if (pairing != null) {
             pairingCard(card, pairing, submitPairing, confirmPairingReset)
         } else if (rentalPage && checkout != null) {
-            if (pending) payment(card, checkout, changed) else rental(card, checkout, state, changed)
+            if (checkout.phase == CheckoutPhase.IDLE) checkout.load(changed)
+            rental(card, checkout, state, changed, retry)
         } else {
             copy(card, if (gateMessage != null) "设备状态验证" else if (state == DeviceAccess.OFFLINE_BLOCKED) "连接网络后重试" else "设备状态验证",
                 JianquTypography.sectionSp, display = true)
@@ -276,67 +277,155 @@ internal class LeaseGateView(private val activity: Activity) {
         JianquDrawables.shape(activity, ui.surface, JianquDimensions.tileRadiusDp)
     )
 
-    private fun rental(card: LinearLayout, checkout: LeaseCheckout, state: DeviceAccess, changed: () -> Unit) {
-        copy(card, "设备租赁", 19f, bold = true)
-        val price = row()
-        price.addView(JianquTypography.text(activity, "¥" + LeaseTerm.MONTH.exampleAmountYuan, 42f, ui.ink, true))
-        price.addView(JianquTypography.text(activity, " / 月", JianquTypography.bodyEmphasisSp, ui.muted, false))
-        add(card, price, 3)
-        copy(card, "本机 JQ-DEMO-01 · 演示设备", JianquTypography.captionLargeSp, ui.muted, 2)
-        when (checkout.phase) {
-            CheckoutPhase.FAILED -> copy(card, "模拟付款失败，请重新发起。", JianquTypography.bodyCompactSp, ui.danger, 8)
-            CheckoutPhase.TIMED_OUT -> copy(card, "模拟订单已超时，请重新发起。", JianquTypography.bodyCompactSp, ui.danger, 8)
-            CheckoutPhase.CANCELLED -> copy(card, "订单已取消（演示）。", JianquTypography.bodyCompactSp, ui.muted, 8)
-            else -> Unit
-        }
-        copy(card, "选择租期", JianquTypography.bodyCompactSp, ui.muted, 12, bold = true)
-        LeaseTerm.entries.chunked(2).forEach { terms ->
-            val choices = row()
-            terms.forEachIndexed { index, term ->
-                val selected = term == checkout.term
-                val choice = JianquTypography.text(activity, term.label + "  ¥" + term.exampleAmountYuan,
-                    JianquTypography.bodyCompactSp, if (selected) ui.accentStrong else ui.ink, selected).apply {
-                    gravity = Gravity.CENTER
-                    minHeight = dp(JianquDimensions.compactActionHeightDp)
-                    background = JianquDrawables.touch(activity, if (selected) ui.accentSoft else activity.getColor(R.color.jq_lease_glass_choice),
-                        radius = JianquDimensions.tileRadiusDp, stroke = if (selected) ui.accentStrong else null)
-                    contentDescription = term.label + " ¥" + term.exampleAmountYuan + if (selected) " 已选" else ""
-                    setOnClickListener { checkout.choose(term); changed() }
-                    isFocusable = true
-                }
-                choices.addView(choice, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) leftMargin = dp(JianquSpacing.space8Dp) })
-            }
-            add(card, choices, 6)
-        }
-        action(card, (if (state == DeviceAccess.EXPIRED) "续租" else "立即开通") + " · ¥" +
-            checkout.term.exampleAmountYuan, true, 12) { checkout.start(); changed() }
-        add(card, JianquIcons.label(activity, R.drawable.ic_jq_wechat, "微信扫码付款 · 演示", JianquTypography.supportingSp,
-            ui.muted, ui.wechatBrand, false), 8)
+    private fun money(cents: Long): String =
+        if (cents % 100 == 0L) "¥" + (cents / 100) else "¥" + String.format(java.util.Locale.ROOT, "%.2f", cents / 100.0)
+
+    private fun displayTime(epochMs: Long): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(epochMs))
+
+    private fun statusLine(card: LinearLayout, checkout: LeaseCheckout) {
+        checkout.message?.let { copy(card, it, JianquTypography.bodyCompactSp, ui.danger, 8) }
+        if (checkout.limitedWaitSeconds > 0) copy(card, "请等待后台允许再次请求。", JianquTypography.supportingSp, ui.muted, 6)
     }
 
-    private fun payment(card: LinearLayout, checkout: LeaseCheckout, changed: () -> Unit) {
-        add(card, JianquIcons.label(activity, R.drawable.ic_jq_wechat, "微信扫码付款 · 演示", JianquTypography.headingSmallSp,
-            ui.ink, ui.wechatBrand).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL })
+    private fun rental(card: LinearLayout, checkout: LeaseCheckout, state: DeviceAccess, changed: () -> Unit, retry: () -> Unit) {
+        when (checkout.phase) {
+            CheckoutPhase.IDLE, CheckoutPhase.LOADING -> {
+                copy(card, "设备租赁", 19f, bold = true)
+                copy(card, "正在读取租赁套餐…", JianquTypography.bodySp, ui.muted, 10)
+            }
+            CheckoutPhase.UNAVAILABLE -> {
+                copy(card, "设备租赁", 19f, bold = true)
+                copy(card, checkout.message ?: "当前没有可用的租赁套餐。", JianquTypography.bodySp, ui.muted, 10)
+                action(card, "重新加载", true, 16) { checkout.load(changed) }
+            }
+            CheckoutPhase.CREATING -> {
+                copy(card, "设备租赁", 19f, bold = true)
+                copy(card, "正在向服务端创建订单…", JianquTypography.bodySp, ui.muted, 10)
+                copy(card, "请勿重复提交。", JianquTypography.supportingSp, ui.muted, 6)
+            }
+            CheckoutPhase.PENDING, CheckoutPhase.CONFIRMING, CheckoutPhase.PAID_PENDING,
+            CheckoutPhase.FULFILLED, CheckoutPhase.PAYMENT_EXCEPTION -> payment(card, checkout, changed, retry)
+            else -> {
+                copy(card, "设备租赁", 19f, bold = true)
+                val plan = checkout.selectedPlan
+                if (plan == null) {
+                    copy(card, "当前没有可用的租赁套餐。", JianquTypography.bodySp, ui.muted, 10)
+                    action(card, "重新加载", true, 16) { checkout.load(changed) }
+                    return
+                }
+                val price = row()
+                price.addView(JianquTypography.text(activity, money(plan.amountCents), 42f, ui.ink, true))
+                price.addView(JianquTypography.text(activity, " / " + plan.termMonths + " 个月", JianquTypography.bodyEmphasisSp, ui.muted, false))
+                add(card, price, 3)
+                copy(card, "本机设备 · 以下单后服务端返回为准", JianquTypography.captionLargeSp, ui.muted, 2)
+                if (plan.testOnly) copy(card, "测试配置 · 非商用定价", JianquTypography.supportingSp, ui.accentStrong, 4, bold = true)
+                when (checkout.phase) {
+                    CheckoutPhase.FAILED -> copy(card, checkout.message ?: "订单创建失败，请重试。", JianquTypography.bodyCompactSp, ui.danger, 8)
+                    CheckoutPhase.TIMED_OUT -> copy(card, "订单已超时，请重新发起。", JianquTypography.bodyCompactSp, ui.danger, 8)
+                    CheckoutPhase.CANCELLED -> copy(card, "订单已取消。", JianquTypography.bodyCompactSp, ui.muted, 8)
+                    CheckoutPhase.CLOSED -> copy(card, "订单已关闭，请重新发起。", JianquTypography.bodyCompactSp, ui.muted, 8)
+                    else -> Unit
+                }
+                copy(card, "选择租期", JianquTypography.bodyCompactSp, ui.muted, 12, bold = true)
+                checkout.plans.chunked(2).forEach { plans ->
+                    val choices = row()
+                    plans.forEachIndexed { index, option ->
+                        val selected = option.planId == checkout.selectedPlan?.planId
+                        val choice = JianquTypography.text(activity, option.name + "  " + money(option.amountCents),
+                            JianquTypography.bodyCompactSp, if (selected) ui.accentStrong else ui.ink, selected).apply {
+                            gravity = Gravity.CENTER
+                            minHeight = dp(JianquDimensions.compactActionHeightDp)
+                            background = JianquDrawables.touch(activity, if (selected) ui.accentSoft else activity.getColor(R.color.jq_lease_glass_choice),
+                                radius = JianquDimensions.tileRadiusDp, stroke = if (selected) ui.accentStrong else null)
+                            contentDescription = option.name + " " + money(option.amountCents) + if (selected) " 已选" else ""
+                            setOnClickListener { checkout.choose(option.planId); changed() }
+                            isFocusable = true
+                        }
+                        choices.addView(choice, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) leftMargin = dp(JianquSpacing.space8Dp) })
+                    }
+                    add(card, choices, 6)
+                }
+                action(card, (if (state == DeviceAccess.EXPIRED) "续租" else "立即开通") + " · " + money(plan.amountCents), true, 12) {
+                    checkout.start(); changed()
+                }
+                copy(card, "价格由服务端套餐决定，客户端不提交金额。", JianquTypography.supportingSp, ui.muted, 8)
+            }
+        }
+    }
+
+    private fun payment(card: LinearLayout, checkout: LeaseCheckout, changed: () -> Unit, retry: () -> Unit) {
+        val order = checkout.order
+        if (order == null) {
+            copy(card, "正在读取订单…", JianquTypography.bodySp, ui.muted, 10)
+            return
+        }
+        val simulated = order.payment?.simulated == true
+        val headline = if (simulated) "TEST 模拟支付 · 不产生真实扣款" else "支付二维码"
+        add(card, JianquIcons.label(activity, R.drawable.ic_jq_wechat, headline, JianquTypography.headingSmallSp,
+            ui.ink, if (simulated) ui.accentStrong else ui.wechatBrand).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL })
         val summary = row()
-        val code = DemoCode(activity)
-        val size = if (wide) 98 else 128
-        summary.addView(code, LinearLayout.LayoutParams(dp(size), dp(size)))
+        // A real Native code_url may only render in this high-contrast white area.
+        // RENT-01 exposes no real channel, so no decodable or fake QR is drawn.
+        val codeArea = FrameLayout(activity).apply {
+            setBackgroundColor(android.graphics.Color.WHITE)
+            contentDescription = if (simulated) "TEST 模拟支付区域，不展示二维码" else "支付二维码区域"
+            val local = column().apply { gravity = Gravity.CENTER; setPadding(dp(10), dp(10), dp(10), dp(10)) }
+            copy(local, if (simulated) "TEST" else "等待支付渠道", JianquTypography.bodyEmphasisSp, android.graphics.Color.BLACK, 0, bold = true).gravity = Gravity.CENTER
+            copy(local, if (simulated) "模拟支付，无二维码" else "真实微信支付渠道尚未接入", JianquTypography.supportingSp, android.graphics.Color.DKGRAY, 4).gravity = Gravity.CENTER
+            copy(local, if (simulated) "不会发起扣款" else "请勿向任何个人转账", JianquTypography.supportingSp, android.graphics.Color.DKGRAY, 4).gravity = Gravity.CENTER
+            addView(local, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        }
+        val size = if (wide) 180 else 220
+        summary.addView(codeArea, LinearLayout.LayoutParams(dp(size), dp(size)))
         val details = column()
-        copy(details, "¥" + checkout.term.exampleAmountYuan, if (wide) JianquTypography.displayLargeSp else 38f, ui.ink, bold = true)
-        copy(details, checkout.term.label + " · 等待付款确认", JianquTypography.bodyCompactSp, ui.muted, 5)
-        copy(details, "不可扫码付款", JianquTypography.supportingSp, ui.accentStrong, 5, bold = true)
+        copy(details, money(order.amountCents), if (wide) JianquTypography.displayLargeSp else 38f, ui.ink, bold = true)
+        copy(details, order.planName + " · " + order.termMonths + " 个月", JianquTypography.bodyCompactSp, ui.muted, 5)
+        copy(details, "设备 " + order.deviceAssetCode, JianquTypography.bodyCompactSp, ui.ink, 5, bold = true)
+        copy(details, order.deviceDisplayName, JianquTypography.supportingSp, ui.muted, 2)
+        val paymentStatus = when (checkout.phase) {
+            CheckoutPhase.CONFIRMING -> "正在确认支付，请勿重复付款"
+            CheckoutPhase.PAID_PENDING -> "已收款，正在开通，请勿再次付款"
+            CheckoutPhase.FULFILLED -> "已收款，租赁已开通"
+            CheckoutPhase.PAYMENT_EXCEPTION -> "已收款，但开通异常"
+            else -> "等待付款确认"
+        }
+        copy(details, paymentStatus, JianquTypography.bodyCompactSp,
+            if (checkout.phase == CheckoutPhase.PAYMENT_EXCEPTION) ui.danger else if (checkout.phase == CheckoutPhase.FULFILLED) ui.success else ui.accentStrong, 8, bold = true)
+        if (checkout.phase == CheckoutPhase.PAYMENT_EXCEPTION)
+            copy(details, "请勿再次付款。款项已记录，请联系运营人工开通或退款处理。", JianquTypography.supportingSp, ui.danger, 4)
+        if (order.payment?.expiresAt != null && checkout.phase != CheckoutPhase.FULFILLED && checkout.phase != CheckoutPhase.PAYMENT_EXCEPTION)
+            copy(details, "支付期限至 " + displayTime(order.payment.expiresAt), JianquTypography.supportingSp, ui.muted, 4)
         summary.addView(details, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(JianquSpacing.space14Dp) })
         add(card, summary, 12)
-        action(card, "重新查询付款状态", true, 12) { checkout.recheck(); changed() }
-        checkout.developmentActions(activity, changed)?.let { add(card, it, 8) }
-        val cancel = JianquTypography.text(activity, "取消订单", JianquTypography.bodyCompactSp, ui.muted, true).apply {
-            gravity = Gravity.CENTER
-            minHeight = dp(JianquDimensions.compactActionHeightDp)
-            background = JianquDrawables.touch(activity, ui.surface)
-            setOnClickListener { checkout.cancel(); changed() }
-            isFocusable = true
+        statusLine(card, checkout)
+        when (checkout.phase) {
+            CheckoutPhase.PENDING -> {
+                if (simulated) action(card, "TEST · 模拟服务端确认支付", true, 12) {
+                    if (checkout.simulate()) changed()
+                }
+                action(card, "刷新支付状态", simulated, 8) { checkout.refresh(); changed() }
+                val cancel = JianquTypography.text(activity, "取消订单", JianquTypography.bodyCompactSp, ui.muted, true).apply {
+                    gravity = Gravity.CENTER
+                    minHeight = dp(JianquDimensions.compactActionHeightDp)
+                    background = JianquDrawables.touch(activity, ui.surface)
+                    setOnClickListener { checkout.cancel(); changed() }
+                    isFocusable = true
+                }
+                add(card, cancel, 4)
+            }
+            CheckoutPhase.CONFIRMING -> {
+                copy(card, "正在确认，请勿重复付款。", JianquTypography.bodyCompactSp, ui.accentStrong, 10, bold = true)
+                action(card, "刷新支付状态", false, 8) { checkout.refresh(); changed() }
+            }
+            CheckoutPhase.PAID_PENDING -> action(card, "刷新支付状态", true, 10) { checkout.refresh(); changed() }
+            CheckoutPhase.FULFILLED -> {
+                copy(card, "本机租约已生效，正在重新验证设备准入。", JianquTypography.bodyCompactSp, ui.success, 8)
+                action(card, "重新检查设备状态", true, 10, retry)
+            }
+            CheckoutPhase.PAYMENT_EXCEPTION -> action(card, "联系设备提供方", false, 10) { showSupport() }
+            else -> Unit
         }
-        add(card, cancel, 4)
     }
 
     private fun showSupport() {
@@ -361,26 +450,5 @@ internal class LeaseGateView(private val activity: Activity) {
             .setView(body)
             .setPositiveButton("关闭", null)
             .show()
-    }
-
-    /** Deliberately non-decodable placeholder, never a payment QR or URL. */
-    private class DemoCode(activity: Activity) : View(activity) {
-        private val colors = JianquColors(activity)
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        init { contentDescription = "不可扫描的演示图案"; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES }
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            canvas.drawColor(colors.surfaceSecondary)
-            val cell = width / JianquTypography.bodyEmphasisSp
-            paint.color = colors.ink
-            for (y in 2..14) for (x in 2..14) {
-                if ((x * 7 + y * 11 + x * y) % 5 < 2 && x + y !in 13..19) {
-                    canvas.drawRect(x * cell, y * cell, (x + 1) * cell, (y + 1) * cell, paint)
-                }
-            }
-            paint.color = colors.accentStrong
-            paint.strokeWidth = cell * 1.4f
-            canvas.drawLine(cell * 3, cell * 14, cell * 14, cell * 3, paint)
-        }
     }
 }

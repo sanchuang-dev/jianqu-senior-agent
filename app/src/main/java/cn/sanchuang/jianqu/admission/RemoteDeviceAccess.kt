@@ -32,7 +32,7 @@ internal fun remoteDeviceAccess(context: Context, environment: RuntimeEnvironmen
 /** A single provider owns the foreground grant, credential, timers and each read request. */
 internal class RemoteDeviceAccess(
     private val app: Context,
-    binding: DeviceBinding,
+    private val binding: DeviceBinding,
     private val readAdmission: ((DeviceCredential, (AdmissionResult) -> Unit) -> (() -> Unit))? = null
 ) : DeviceAccessSource {
     private val main = Handler(Looper.getMainLooper())
@@ -53,6 +53,8 @@ internal class RemoteDeviceAccess(
     private var credentialEpoch = 0L
     private var selectedCredential: DeviceCredential? = null
     private var lastSnapshot: AdmissionResult.Snapshot? = null
+    private var checkout: RemoteCheckout? = null
+    private var checkoutCredential: DeviceCredential? = null
     private class Read(val sequence: Long, val epoch: Long, val credential: DeviceCredential,
                        val start: Long, val callbacks: MutableList<() -> Unit>) {
         var cancel: (() -> Unit)? = null
@@ -83,6 +85,7 @@ internal class RemoteDeviceAccess(
                 selectedCredential = credential
                 lastSnapshot = null
                 credentialEpoch++
+                syncCheckout(credential)
                 deny(if (credential == null) DeviceAccess.OFFLINE_BLOCKED else DeviceAccess.CHECKING,
                     "设备准入尚未验证")
                 if (foreground && credential != null) requestRefresh {}
@@ -164,6 +167,15 @@ internal class RemoteDeviceAccess(
         schedulePoll(now())
     }
 
+    private fun syncCheckout(credential: DeviceCredential?) {
+        if (checkoutCredential?.token == credential?.token && checkoutCredential?.deviceId == credential?.deviceId) return
+        checkout?.close()
+        checkoutCredential = credential
+        checkout = credential?.let { RemoteCheckout(app, binding, client, it) { requestRefresh {} } }
+    }
+
+    override fun checkout(): LeaseCheckout? = checkout
+
     override fun foreground(changed: () -> Unit) {
         if (closed) return
         background()
@@ -173,6 +185,8 @@ internal class RemoteDeviceAccess(
         if (!same(credential, selectedCredential)) lastSnapshot = null
         selectedCredential = credential
         credentialEpoch++
+        syncCheckout(credential)
+        checkout?.foreground()
         deny(DeviceAccess.CHECKING, "正在重新验证设备状态。")
         var observedNetwork = connectivity.activeNetwork
         val watcher = object : ConnectivityManager.NetworkCallback() {
@@ -207,6 +221,7 @@ internal class RemoteDeviceAccess(
     override fun background() {
         foreground = false
         changed = null
+        checkout?.background()
         val old = callback
         callback = null
         if (old != null) try { connectivity.unregisterNetworkCallback(old) } catch (_: RuntimeException) {}
@@ -223,6 +238,7 @@ internal class RemoteDeviceAccess(
             selectedCredential = credential
             lastSnapshot = null
             credentialEpoch++
+            syncCheckout(credential)
             deny(DeviceAccess.CHECKING, "正在验证新设备凭证。")
         }
         if (credential == null) {
@@ -276,6 +292,7 @@ internal class RemoteDeviceAccess(
                 selectedCredential = null
                 lastSnapshot = null
                 credentialEpoch++
+                syncCheckout(null)
             }
             is AdmissionResult.Failed -> {
                 val limitSaved = result.reason != AdmissionFailure.LIMITED || recordLimit(result.retrySeconds)
@@ -324,6 +341,9 @@ internal class RemoteDeviceAccess(
 
     override fun close() {
         background()
+        checkout?.close()
+        checkout = null
+        checkoutCredential = null
         closed = true
         identity.removeObserver(pairingChanged)
         identity.close()
