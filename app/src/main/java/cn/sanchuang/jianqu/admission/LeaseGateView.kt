@@ -3,6 +3,15 @@ package cn.sanchuang.jianqu.admission
 import cn.sanchuang.jianqu.JianquSpacing
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.text.InputFilter
+import android.text.InputType
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import cn.sanchuang.jianqu.device.PairingCode
+import cn.sanchuang.jianqu.device.PairingPresentation
+import cn.sanchuang.jianqu.device.PairingState
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -54,7 +63,7 @@ internal class LeaseGateView(private val activity: Activity) {
     private fun action(parent: LinearLayout, title: String, primary: Boolean = false, top: Int = 10, run: () -> Unit) =
         add(parent, button(title, primary, run), top)
 
-    private fun welcome(state: DeviceAccess, pending: Boolean, developer: Boolean, environmentLabel: String?): LinearLayout {
+    private fun welcome(state: DeviceAccess, pending: Boolean, developer: Boolean, environmentLabel: String?, pairing: PairingPresentation?): LinearLayout {
         val pane = column().apply {
             gravity = if (wide) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
             setPadding(dp(if (wide) 22 else 8), dp(8), dp(if (wide) 24 else 8), dp(8))
@@ -64,7 +73,7 @@ internal class LeaseGateView(private val activity: Activity) {
                 gravity = if (wide) Gravity.START else Gravity.CENTER
             }
         intro("见趣 · 闺蜜机", JianquTypography.bodyLargeSp, bold = true)
-        val headline = when (state) {
+        val headline = if (pairing != null) "设备配对" else when (state) {
             DeviceAccess.NOT_RENTED -> if (pending) "即将开启新生活" else "美好生活，\n从见趣开始"
             DeviceAccess.EXPIRED -> "期待继续陪伴您"
             DeviceAccess.OFFLINE_BLOCKED -> "暂时无法验证租赁状态"
@@ -72,7 +81,7 @@ internal class LeaseGateView(private val activity: Activity) {
         }
         intro(if (!wide) headline.replace("\n", "") else headline, if (wide) JianquTypography.displayLargeSp else JianquTypography.displayCompactSp,
             top = if (wide) 28 else 16, display = true)
-        intro(when (state) {
+        intro(if (pairing != null) "由设备提供方完成注册，租赁资格需另行验证。" else when (state) {
             DeviceAccess.NOT_RENTED -> "开通本机租赁，即可使用见趣桌面。"
             DeviceAccess.EXPIRED -> "设备租赁已到期，续租后即可恢复使用。"
             DeviceAccess.OFFLINE_BLOCKED -> "请检查网络后重新验证。"
@@ -84,7 +93,9 @@ internal class LeaseGateView(private val activity: Activity) {
     }
 
     fun render(state: DeviceAccess, developer: View?, checkout: LeaseCheckout?,
-               retry: () -> Unit, network: () -> Unit, changed: () -> Unit, gateMessage: String? = null, environmentLabel: String? = null): View {
+               retry: () -> Unit, network: () -> Unit, changed: () -> Unit, gateMessage: String? = null, environmentLabel: String? = null,
+               pairing: PairingPresentation? = null, submitPairing: (String) -> Boolean = { false },
+               confirmPairingReset: () -> Unit = {}): View {
         val root = FrameLayout(activity).apply { setBackgroundColor(ui.background) }
         root.addView(ImageView(activity).apply {
             setImageResource(R.drawable.jq_daylight_background)
@@ -112,7 +123,7 @@ internal class LeaseGateView(private val activity: Activity) {
         }
         val rentalPage = state == DeviceAccess.NOT_RENTED || state == DeviceAccess.EXPIRED
         val pending = rentalPage && checkout?.phase == CheckoutPhase.PENDING
-        val intro = welcome(state, pending, checkout != null, environmentLabel)
+        val intro = welcome(state, pending, checkout != null, environmentLabel, pairing)
         val card = column().apply {
             val padding = dp(if (wide) 18 else 20)
             setPadding(padding, padding, padding, padding)
@@ -122,7 +133,9 @@ internal class LeaseGateView(private val activity: Activity) {
         scroll.setOnScrollChangeListener { _, _, _, _, _ -> card.invalidate() }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> card.invalidate() }
 
-        if (rentalPage && checkout != null) {
+        if (pairing != null) {
+            pairingCard(card, pairing, submitPairing, confirmPairingReset)
+        } else if (rentalPage && checkout != null) {
             if (pending) payment(card, checkout, changed) else rental(card, checkout, state, changed)
         } else {
             copy(card, if (gateMessage != null) "设备状态验证" else if (state == DeviceAccess.OFFLINE_BLOCKED) "连接网络后重试" else "设备状态验证",
@@ -179,6 +192,77 @@ internal class LeaseGateView(private val activity: Activity) {
             add(shell, card, 12)
         }
         return root
+    }
+
+    private fun pairingCard(card: LinearLayout, pairing: PairingPresentation,
+                            submit: (String) -> Boolean, reset: () -> Unit) {
+        val title = when (pairing.state) {
+            PairingState.UNREGISTERED -> "本机尚未配对"
+            PairingState.SUBMITTING -> "正在提交配对"
+            PairingState.UNCERTAIN -> "配对结果待确认"
+            PairingState.CREDENTIAL_PRESENT -> "设备凭证已保存"
+            PairingState.STORAGE_ERROR -> "设备凭证存储异常"
+        }
+        copy(card, title, JianquTypography.sectionSp, display = true)
+        val explanation = when (pairing.state) {
+            PairingState.UNREGISTERED -> "请联系运营人员获取一次性配对码，由现场人员输入。"
+            PairingState.SUBMITTING -> "请等待结果，提交期间不能切换环境。"
+            PairingState.UNCERTAIN -> "不要重复提交旧码。请联系运营核实设备状态，完成重置并获取新码。"
+            PairingState.CREDENTIAL_PRESENT -> "本机已保存设备凭证，尚未完成真实租赁准入检查，暂不能进入桌面。"
+            PairingState.STORAGE_ERROR -> "无法确认安全存储结果。请联系设备提供方，不要重复配对。"
+        }
+        copy(card, explanation, JianquTypography.bodySp, ui.muted, 12)
+        pairing.hint?.let { copy(card, it, JianquTypography.bodyCompactSp, ui.danger, 12) }
+        if (pairing.limited) copy(card, "请等待后台允许再次尝试。", JianquTypography.bodyCompactSp, ui.muted, 12)
+        else when (pairing.state) {
+            PairingState.UNREGISTERED -> action(card, "输入配对码", true, 20) { pairingDialog(submit) }
+            PairingState.UNCERTAIN -> action(card, "已联系运营，重新配对", true, 20) {
+                AlertDialog.Builder(activity).setTitle("确认运营已重置")
+                    .setMessage("请先确认运营人员已核实本机、撤销旧凭证并提供新配对码。未确认前不要重新提交。")
+                    .setNegativeButton("取消", null).setPositiveButton("确认已重置") { _, _ -> reset() }.show()
+            }
+            else -> Unit
+        }
+    }
+
+    private fun pairingDialog(submit: (String) -> Boolean) {
+        val input = EditText(activity).apply {
+            hint = "12 位配对码"
+            contentDescription = "12 位配对码"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_DONE
+            filters = arrayOf(InputFilter.LengthFilter(32))
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            setSingleLine(true)
+        }
+        val error = JianquTypography.text(activity, "", JianquTypography.bodyCompactSp, ui.danger, false).apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val body = column().apply {
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+            addView(input)
+            addView(error)
+        }
+        val dialog = AlertDialog.Builder(activity).setTitle("输入设备配对码")
+            .setMessage("请输入运营人员签发的一次性配对码。")
+            .setView(body).setNegativeButton("取消", null).setPositiveButton("提交配对", null).create()
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.setOnDismissListener { input.text.clear() }
+        dialog.show()
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val code = PairingCode.normalize(input.text.toString())
+            if (code == null) {
+                error.text = "请输入正确的 12 位配对码"
+                error.visibility = View.VISIBLE
+                return@setOnClickListener
+            }
+            submit(code)
+            input.text.clear()
+            dialog.dismiss()
+        }
     }
 
     private fun utilityFeedback() = android.graphics.drawable.RippleDrawable(

@@ -2,6 +2,7 @@ package cn.sanchuang.jianqu.admission
 
 import android.app.Activity
 import android.view.View
+import cn.sanchuang.jianqu.device.DevicePairing
 
 internal enum class DeviceAccess {
     CHECKING, NOT_RENTED, ACTIVE, EXPIRED, OFFLINE_BLOCKED, OFFLINE_VALID,
@@ -18,6 +19,7 @@ internal interface DeviceAccessSource {
     /** Nonblocking request. Publish the updated snapshot before notifying the session. */
     fun requestRefresh(delivered: () -> Unit) = delivered()
     fun close() = Unit
+    fun pairing(): DevicePairing? = null
     fun checkout(): LeaseCheckout? = null
     fun developerAction(activity: Activity, changed: () -> Unit): (() -> Unit)? = null
     fun developerControl(activity: Activity, changed: () -> Unit): View? = null

@@ -1,6 +1,6 @@
 # Launcher 构建身份与业务运行环境设计
 
-2026-12-04 更新｜本文是 Launcher 环境设计与工程依赖顺序的单一入口；Issue 负责工作项合同与结果，PR/CI/设备记录负责证据，不在本文复制任务台账。当前保持 feat/jq-product-client 与 Windows 原模拟器现场；ENV-01 已合入 dev，ENV-02 实施与验证见 #50 及关联 PR。相关合同 [JQ-015](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/46)、[JQ-016](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/47) 为现有原型边界；[支付预研](../product/wechat-native-payment-research.md) 为后续接口参考，不是支付实施授权。
+2026-12-04 更新｜本文是 Launcher 环境设计与工程依赖顺序的单一入口；Issue 负责工作项合同与结果，PR/CI/设备记录负责证据，不在本文复制任务台账。当前保持 feat/jq-product-client 与 Windows 原模拟器现场；ENV-01 已合入 dev，ENV-02 已合入 dev，ENV-03A 实施合同见 #52。相关合同 [JQ-015](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/46)、[JQ-016](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/47) 为现有原型边界；[支付预研](../product/wechat-native-payment-research.md) 为后续接口参考，不是支付实施授权。
 
 ## 1. 已确认矩阵
 
@@ -60,18 +60,20 @@ DeviceAccessSource.current() 应只读内存快照；真实 refresh 改为异步
 | 工程包 | 目标与依赖 | 当前工程事实 / 下一验证 |
 | --- | --- | --- |
 | [ENV-01 #49](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/49) | 构建身份、固定环境、地址白名单与拒绝准入 | 已经 #48 集成 dev；本地四变体验证及 Test 拒绝准入有证据，Issue 验收/关闭按组织规则独立决定 |
-| [ENV-02 #50](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/50) | Dev 切换、会话代次、Mock 源集与数据边界；不依赖后台接口 | 本地实现，四变体 test/lint/assemble 通过（各 24 项，共 96 项）；三环境切换、重启、缺地址、待付款拒绝及 Mock 恢复通过；固定 Test/Prod APK 未含可写准入 Mock、DemoRentalPrefs、演示二维码。已补 HTTPS origin 约束与独立求助指引，完成 Preview/Dev/Test 关键 UI 回归；最终带地址切换补测通过；提交及验收以关联 PR/Issue 为准 |
+| [ENV-02 #50](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/50) | Dev 切换、会话代次、Mock 源集与数据边界；不依赖后台接口 | 已通过 [PR #51](https://github.com/sanchuang-dev/jianqu-senior-agent/pull/51) 合入 dev 8825e5a；四变体 test/lint/assemble 通过（各 24 项，共 96 项）；三环境切换、重启、缺地址、待付款拒绝及 Mock 恢复通过；固定 Test/Prod APK 未含可写准入 Mock、DemoRentalPrefs、演示二维码。已补 HTTPS origin 约束与独立求助指引，完成 Preview/Dev/Test 关键 UI 回归；最终带地址切换补测通过；提交及验收以关联 PR/Issue 为准 |
 | DEVICE-01（后台线程） | 设备登记、配对、独立凭证、撤销/停用、准入、持久化审计 | 后台 Admin/API/SQLite 基建已初始化，用户确认 Windows 服务运行；[DEVICE-01A #2](https://github.com/sanchuang-dev/jianqu-admin/issues/2) 为已存在的后台登记/API 工作项；具体接口仍以共同评审契约为准 |
-| ENV-03（双方） | 依赖 ENV-02 收口、DEVICE-01 可用及共同确认的契约版本、受控 TEST HTTPS | 真实配对、安全凭证、准入查询、撤销恢复、环境与凭证代次隔离；真实 NOT_RENTED 可作为此纵切结果，不要求虚构 ACTIVE 租约 |
+| [ENV-03A #52](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/52) | 已确认 R2；HTTPS、配对、安全凭证、未知结果恢复 | 本地实现 HTTPS transport、配对 UI、Keystore 和异常恢复；201 仅保存凭证，准入仍关闭；隔离验证及集成状态见 #52 与关联 PR |
+| ENV-03B | 依赖 03A；真实准入与撤销、生命周期 | 可信快照、凭证代次、单调时间和前台轮询；不得以假租约放行 |
+| ENV-03C（双方） | 依赖 A/B、DEVICE-01C 与真实受控 TEST HTTPS | 实际 Android TLS/配对/NOT_RENTED/撤销恢复；记录双方 SHA，不要求虚构 ACTIVE |
 | RENT-01（独立合同） | 依赖真实设备身份与准入；服务端套餐、订单、租约及履约 | TEST 使用服务端模拟渠道完成真实订单/持久化/履约；客户端不决定支付结果或租赁授权 |
 | PAY-01（独立合同） | 依赖租赁订单/履约及商户资质、Native 支付合同 | 微信真实支付仅经维护者授权；独立验收资金、退款及异常恢复 |
 
 ### 6.1 共同契约入口与协作边界
 
-- 后台仓库：[jianqu-admin](https://github.com/sanchuang-dev/jianqu-admin)，公共协商：[PR #1](https://github.com/sanchuang-dev/jianqu-admin/pull/1)。唯一跨端 wire contract 为该 PR 的 [DEVICE-API-V1.md](https://github.com/sanchuang-dev/jianqu-admin/blob/feat/device-api-contract/docs/DEVICE-API-V1.md)，本仓不复制接口路径、字段、错误码或状态映射表。
-- 已审查候选 commit [be818cc](https://github.com/sanchuang-dev/jianqu-admin/blob/be818cc2b239cdb1c89d417feea1e66393bf366f/docs/DEVICE-API-V1.md)；[Launcher R1 评审](https://github.com/sanchuang-dev/jianqu-admin/pull/1#issuecomment-7400555793) 已发布。原则接受主体方向，但六组问题待归并/复审，当前不是冻结契约。后台线程修改契约与实现；Launcher 线程复审同一 SHA，不直接修改后台代码，不提前实现候选 wire API。
+- 后台仓库：[jianqu-admin](https://github.com/sanchuang-dev/jianqu-admin)，公共协商：[PR #1](https://github.com/sanchuang-dev/jianqu-admin/pull/1)。唯一跨端 wire contract 为该 PR 的 [DEVICE-API-V1.md](https://github.com/sanchuang-dev/jianqu-admin/blob/dev/docs/DEVICE-API-V1.md)，本仓不复制接口路径、字段、错误码或状态映射表。
+- 共同实施基线为 [R2 e2296ef](https://github.com/sanchuang-dev/jianqu-admin/blob/e2296ef82d57d723540e6f7408a59c919d74d971/docs/DEVICE-API-V1.md)，blob 2c29a69d6e7a4f58692f4ffb87da940d2b0633fc；已核对后台 dev 同 blob，双方 [R2 接受记录](https://github.com/sanchuang-dev/jianqu-admin/pull/1#issuecomment-7401612453)。后台维护契约原文的冻结状态；任何实质变更需共同复审。仅按固定 SHA 施工，不复制 wire 规范。
 - 后台拥有设备、租约、凭证有效性和交易真相；Launcher 拥有设备 UI、准入渲染、会话和请求生命周期。普通工程分歧通过 PR 解决；重大产品、安全、商业及资金决策交维护者裁决。共同确认后，ENV-03 与 DEVICE-01 联调记录同一契约 SHA、两仓提交与实际设备证据。
-- 依赖顺序：ENV-02 与 DEVICE-01 可并行；契约冻结 + 双方就绪 + TEST HTTPS 可达后实施 ENV-03；其后 RENT-01，再 PAY-01。未授权不发布、不真付款；不放宽 HTTPS 安全标准。
+- 依赖顺序：ENV-02 已集成；R2 已确认，ENV-03A/B 可与 DEVICE-01C 隔离开发；双方就绪 + TEST HTTPS 可达后执行 ENV-03C；其后 RENT-01，再 PAY-01。未授权不发布、不真付款；不放宽 HTTPS 安全标准。
 
 ### 6.2 ENV-02 本地收口
 
@@ -84,4 +86,4 @@ DeviceAccessSource.current() 应只读内存快照；真实 refresh 改为异步
 JVM：环境选择白名单、非法持久化值处理（Dev 安全回到初始 MOCK 并明确提示；固定身份忽略外部选择）、配置缺失、命名空间、generation 过期拒绝、准入状态矩阵和 Mock 控制条件。
 构建：现有 testDebugUnitTest/lintDebug/assembleDebug 保持历史预览质量；新增 localDevelopment 与 protoTest 对应 unit test/lint/assemble；release 对应 unit test/lint/assemble 验证（未签名产物不是生产交付），正式发布门禁检查地址、签名、包身份、模拟入口/实现不在产物中。CI 只构建/测试不发起真实交易。更新工作流与实际任务名同步，不将原型 Debug 发布混同生产 release。明确构建环境、应用 ID、版本、commit、APK hash。
 模拟器：Dev 默认 Mock，模拟未开通/到期/失败/开通不回归；有配置时切 TEST/PROD，断网、缺认证、关闭旧请求、横竖屏、Home/Back/恢复、杀进程后重启与返回原环境，验证禁止静默降级。无真实后台时用明确标注的可控测试替身测试代次/网络错误，不在真实 Remote 构建冒充成功。安装 Test 和 Prod 候选 APK 后检查固定环境及无开发控制。OEM 真机、稳定签名和正式付款按独立验收。
-当前 ENV-02 本地验证记录在 Windows E:\\Jianqu-Android-Test\\logs\\env02-*.log、env02-*.xml。收口矩阵 env02-close-matrix-20261204.log（200 tasks，61 executed，139 up-to-date；96 项 JVM 测试无失败）；模拟器 env02-close-*.xml、screenshots/env02-close-*.png。四变体质量矩阵与 APK 内容检查已执行，真实后端请求、生产签名、OEM 真机和付款均未验证。后台已启动内部服务，但 TEST HTTPS origin、最终跨端契约、真实设备认证仍待双方确认与验证；不阻塞 ENV-02 收口，阻塞 ENV-03 真实联调及商业发布。
+当前 ENV-02 本地验证记录在 Windows E:\\Jianqu-Android-Test\\logs\\env02-*.log、env02-*.xml。收口矩阵 env02-close-matrix-20261204.log（200 tasks，61 executed，139 up-to-date；96 项 JVM 测试无失败）；模拟器 env02-close-*.xml、screenshots/env02-close-*.png。四变体质量矩阵与 APK 内容检查已执行，真实后端请求、生产签名、OEM 真机和付款均未验证。后台已启动内部服务，R2 已确认；TEST HTTPS origin、部署隔离与真实设备认证仍待验证，不阻塞 ENV-03A/B 隔离开发，阻塞 ENV-03C 真实联调及商业发布。

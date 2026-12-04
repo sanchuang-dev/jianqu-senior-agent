@@ -17,7 +17,7 @@ internal object DeviceAccessEnvironment {
     fun open(context: Context, environment: RuntimeEnvironment?): DeviceAccessSource {
         val target = checkNotNull(environment)
         val source = if (target == RuntimeEnvironment.MOCK) LocalDeviceAccess(context.applicationContext)
-            else remoteDeviceAccess(target)
+            else remoteDeviceAccess(context, target)
         return object : DeviceAccessSource by source {
             override fun developerAction(activity: Activity, changed: () -> Unit): () -> Unit = {
                 val session = EnvironmentSession.get(activity)
