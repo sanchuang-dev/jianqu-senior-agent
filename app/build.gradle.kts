@@ -21,7 +21,9 @@ android {
     namespace = "cn.sanchuang.jianqu"
     compileSdk = 35
 
+    testBuildType = "localDevelopment"
     defaultConfig {
+        testInstrumentationRunner = "cn.sanchuang.jianqu.device.IdentityInstrumentation"
         applicationId = "cn.sanchuang.jianqu"
         minSdk = 30
         targetSdk = 33
@@ -73,5 +75,8 @@ android {
 }
 
 dependencies {
+    // Explicit one-shot HTTP requests, total call deadline, and strict JSON types.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     testImplementation("junit:junit:4.13.2")
 }

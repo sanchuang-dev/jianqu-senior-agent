@@ -5,5 +5,5 @@ import cn.sanchuang.jianqu.environment.RuntimeEnvironment
 
 internal object DeviceAccessEnvironment {
     fun open(context: Context, environment: RuntimeEnvironment?): DeviceAccessSource =
-        remoteDeviceAccess(checkNotNull(environment))
+        remoteDeviceAccess(context, checkNotNull(environment))
 }

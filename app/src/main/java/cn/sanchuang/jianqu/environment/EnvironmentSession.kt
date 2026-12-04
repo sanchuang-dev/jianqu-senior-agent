@@ -8,7 +8,7 @@ import cn.sanchuang.jianqu.admission.DeviceAccess
 import cn.sanchuang.jianqu.admission.DeviceAccessEnvironment
 import cn.sanchuang.jianqu.admission.DeviceAccessSource
 
-/** Process-owned, main-thread session. No real backend exists yet. */
+/** Process-owned, main-thread session. */
 internal class EnvironmentSession private constructor(context: Context) {
     private val app = context.applicationContext
     private val policy = BuildEnvironment.policy
@@ -46,6 +46,7 @@ internal class EnvironmentSession private constructor(context: Context) {
         val pending = services.checkout()?.phase == CheckoutPhase.PENDING
         selection.rejection(target, pending)?.let { return it }
         if (target == environment) return null
+        if (services.pairing()?.submitting == true) return "设备配对正在提交，请等待结果后再切换环境"
         // Drop old observers before closing the previous provider.
         inFlight?.callbacks?.clear()
         inFlight = null
