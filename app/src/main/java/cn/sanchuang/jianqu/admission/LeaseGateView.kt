@@ -83,7 +83,7 @@ internal class LeaseGateView(private val activity: Activity) {
     }
 
     fun render(state: DeviceAccess, developer: View?, checkout: LeaseCheckout?,
-               retry: () -> Unit, network: () -> Unit, changed: () -> Unit): View {
+               retry: () -> Unit, network: () -> Unit, changed: () -> Unit, gateMessage: String? = null): View {
         val root = FrameLayout(activity).apply { setBackgroundColor(ui.background) }
         root.addView(ImageView(activity).apply {
             setImageResource(R.drawable.jq_daylight_background)
@@ -124,9 +124,9 @@ internal class LeaseGateView(private val activity: Activity) {
         if (rentalPage && checkout != null) {
             if (pending) payment(card, checkout, changed) else rental(card, checkout, state, changed)
         } else {
-            copy(card, if (state == DeviceAccess.OFFLINE_BLOCKED) "连接网络后重试" else "设备状态验证",
+            copy(card, if (gateMessage != null) "设备状态验证" else if (state == DeviceAccess.OFFLINE_BLOCKED) "连接网络后重试" else "设备状态验证",
                 JianquTypography.sectionSp, display = true)
-            copy(card, "暂时不能进入桌面。", JianquTypography.bodySp, ui.muted, 12)
+            copy(card, gateMessage ?: "暂时不能进入桌面。", JianquTypography.bodySp, ui.muted, 12)
             action(card, "重新检查", true, 20, retry)
         }
 

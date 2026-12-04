@@ -2,6 +2,21 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// These are public endpoint settings, not credentials. Missing endpoints are intentional
+// until the backend exists; the corresponding remote build must remain gated.
+fun endpointLiteral(name: String): String {
+    val value = providers.gradleProperty(name).orElse(providers.environmentVariable(name))
+        .orElse("").get().trim()
+    require(value.none { it.isISOControl() || it == '"' || it == '\\' }) {
+        "Invalid characters in $name"
+    }
+    return "\"$value\""
+}
+
+val testEndpoint = endpointLiteral("JIANQU_TEST_API_BASE_URL")
+val prodEndpoint = endpointLiteral("JIANQU_PROD_API_BASE_URL")
+
 android {
     namespace = "cn.sanchuang.jianqu"
     compileSdk = 35
@@ -12,18 +27,40 @@ android {
         targetSdk = 33
         versionCode = 4
         versionName = "0.2.2-preview"
+        buildConfigField("String", "TEST_API_BASE_URL", "\"\"")
+        buildConfigField("String", "PROD_API_BASE_URL", "\"\"")
     }
+    buildFeatures { buildConfig = true }
     buildTypes {
+        getByName("debug") {
+            buildConfigField("String", "BUILD_IDENTITY", "\"PREVIEW\"")
+        }
         create("localDevelopment") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".development"
             versionNameSuffix = "-local"
             matchingFallbacks += listOf("debug")
+            buildConfigField("String", "BUILD_IDENTITY", "\"DEV\"")
+            buildConfigField("String", "TEST_API_BASE_URL", testEndpoint)
+            buildConfigField("String", "PROD_API_BASE_URL", prodEndpoint)
+        }
+        create("protoTest") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+            matchingFallbacks += listOf("debug")
+            buildConfigField("String", "BUILD_IDENTITY", "\"TEST\"")
+            buildConfigField("String", "TEST_API_BASE_URL", testEndpoint)
+        }
+        getByName("release") {
+            buildConfigField("String", "BUILD_IDENTITY", "\"PROD\"")
+            buildConfigField("String", "PROD_API_BASE_URL", prodEndpoint)
         }
     }
     sourceSets {
         getByName("debug").java.srcDir("src/preview/java")
-        getByName("release").java.srcDir("src/preview/java")
+        getByName("protoTest").java.srcDir("src/remote/java")
+        getByName("release").java.srcDir("src/remote/java")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

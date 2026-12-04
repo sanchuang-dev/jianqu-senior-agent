@@ -188,7 +188,7 @@ class LauncherActivity : Activity() {
             }, access.checkout(),
             retry = { val next = access.refresh(); if (next.allowsHome) showHome() else renderGate(next) },
             network = { openAndroidSettings(Settings.ACTION_WIFI_SETTINGS) },
-            changed = { val next = access.refresh(); if (next.allowsHome) showHome() else renderGate(next) }
+            changed = { val next = access.refresh(); if (next.allowsHome) showHome() else renderGate(next) }, gateMessage = access.gateMessage
         ))
     }
 

@@ -13,6 +13,7 @@ internal enum class DeviceAccess {
 }
 
 internal interface DeviceAccessSource {
+    val gateMessage: String? get() = null
     fun current(): DeviceAccess
     fun refresh(): DeviceAccess = current()
     fun checkout(): LeaseCheckout? = null
