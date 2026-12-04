@@ -42,7 +42,7 @@
 ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
 ```
 
-开发中可以先跑最小充分检查，但提交前至少要知道完整基线是否通过。CI 对 PR 与 `dev/test/prod` 运行 JVM unit test、lint 与 Debug APK 构建。ENV-01 新增 localDevelopment、protoTest、release 对应质量门禁，详见 [环境设计](runtime-environments.md)。release 未签名且未完成后端接入，不是商用 APK。
+开发中可以先跑最小充分检查，但提交前至少要知道完整基线是否通过。CI 对 PR 运行四身份 JVM unit test、lint 与 assemble（无真实地址、只上传构建证据）；受信任的 dev/test/prod push 或 dispatch 构建对应身份。详见 [环境设计](runtime-environments.md#71-github-构建与交付)。release 未签名且未完成后端接入，不是商用 APK。
 
 安装：
 
@@ -126,7 +126,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## 9. 发布与版本
 
-当前公开工作流发布的是 **Debug prerelease**。已知限制：
+历史公开发布物是 **Debug prerelease**，不再作为三环境交付入口。新构建的候选包与分发门禁见 [环境设计](runtime-environments.md#71-github-构建与交付)。已知限制：
 
 - GitHub Runner 与本地 Debug 签名可能不同；
 - 不能保证同一设备覆盖升级；

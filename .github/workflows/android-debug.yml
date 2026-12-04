@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name == 'pull_request' || (github.repository == 'sanchuang-dev/jianqu-senior-agent' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/test' || github.ref == 'refs/heads/prod'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -32,23 +33,28 @@ jobs:
       - name: Install Android SDK 35
         run: sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Run unit tests, lint and build all identities
-        run: bash ./gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:testLocalDevelopmentUnitTest :app:lintLocalDevelopment :app:assembleLocalDevelopment :app:testProtoTestUnitTest :app:lintProtoTest :app:assembleProtoTest :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease --console=plain
-      - name: Record artifact fingerprint
+      - name: Test CI contract
+        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
+      - name: Prepare PR quality-only build
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/ci/android_build.py prepare
+      - name: Prepare branch build
+        if: github.event_name != 'pull_request'
+        env:
+          JIANQU_TEST_API_BASE_URL: ${{ vars.JIANQU_TEST_API_BASE_URL }}
+          JIANQU_PROD_API_BASE_URL: ${{ vars.JIANQU_PROD_API_BASE_URL }}
+        run: python3 scripts/ci/android_build.py prepare
+      - name: Run selected quality and build tasks
         shell: bash
         run: |
           set -euo pipefail
-          cd app/build/outputs/apk/debug
-          test -s app-debug.apk
-          sha256sum app-debug.apk > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          echo 'ANDROID_DEBUG_BUILD_ONLY=true' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Debug APK is not a signed release nor evidence of device acceptance.' >> "$GITHUB_STEP_SUMMARY"
+          read -r -a tasks <<< "$JIANQU_GRADLE_TASKS"
+          bash ./gradlew --no-daemon --max-workers=2 "${tasks[@]}" --console=plain
+      - name: Validate APKs and record build metadata
+        run: python3 scripts/ci/android_build.py collect
       - uses: actions/upload-artifact@v4
         with:
-          name: jianqu-debug-${{ github.sha }}
-          path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/apk/debug/SHA256SUMS.txt
+          name: ${{ env.JIANQU_ARTIFACT_NAME }}
+          path: build/ci-delivery/
           retention-days: 7
           if-no-files-found: error
