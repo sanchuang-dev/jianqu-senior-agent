@@ -1,6 +1,7 @@
 package cn.sanchuang.jianqu
 
 import android.app.Activity
+import cn.sanchuang.jianqu.environment.EnvironmentSession
 import android.app.AlertDialog
 import android.view.View
 import android.content.pm.LauncherApps
@@ -90,6 +91,7 @@ class DemoActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!EnvironmentSession.get(this).allowsPrototype) { finish(); return }
         chatRequested = intent?.getBooleanExtra(EXTRA_OPEN_CHAT, false) == true
         pendingServiceIds.clear()
         pendingServiceIds.addAll(rentalState().serviceIds)
@@ -110,6 +112,7 @@ class DemoActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!EnvironmentSession.get(this).allowsPrototype) { finish(); return }
         if (redrawOnResume) {
             redrawOnResume = false
             draw()

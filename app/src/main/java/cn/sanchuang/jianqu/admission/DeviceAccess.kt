@@ -15,7 +15,9 @@ internal enum class DeviceAccess {
 internal interface DeviceAccessSource {
     val gateMessage: String? get() = null
     fun current(): DeviceAccess
-    fun refresh(): DeviceAccess = current()
+    /** Nonblocking request. Publish the updated snapshot before notifying the session. */
+    fun requestRefresh(delivered: () -> Unit) = delivered()
+    fun close() = Unit
     fun checkout(): LeaseCheckout? = null
     fun developerAction(activity: Activity, changed: () -> Unit): (() -> Unit)? = null
     fun developerControl(activity: Activity, changed: () -> Unit): View? = null

@@ -27,8 +27,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import cn.sanchuang.jianqu.admission.DeviceAccess
-import cn.sanchuang.jianqu.admission.DeviceAccessEnvironment
+import cn.sanchuang.jianqu.environment.EnvironmentSession
 import cn.sanchuang.jianqu.admission.LeaseGateView
+import cn.sanchuang.jianqu.admission.EmergencyGuidance
 import cn.sanchuang.jianqu.home.HomeAction
 import cn.sanchuang.jianqu.home.HomeScreen
 import cn.sanchuang.jianqu.settings.SettingsScreen
@@ -47,7 +48,9 @@ class LauncherActivity : Activity() {
     private val ui = JianquColors(this)
     private enum class Page { HOME, ALL_APPS, SETTINGS, RENTAL_GATE }
     private var settingsSection = SettingsScreen.Section.ENVIRONMENT
-    private val access by lazy { DeviceAccessEnvironment.open(this) }
+    private val session by lazy { EnvironmentSession.get(this) }
+    private val access get() = session.services
+    private var renderedGeneration = -1L
     private var renderedGateState: DeviceAccess? = null
     private val desktopBars by lazy { LauncherSystemBars(window) }
 
@@ -73,6 +76,8 @@ class LauncherActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        renderedGeneration = session.generation
+        if (session.takeSelectionWarning()) Toast.makeText(this, "运行环境设置无效，已恢复 MOCK", Toast.LENGTH_LONG).show()
         appCatalogAdapter = LauncherAppCatalog.open(this, main) { refreshApps() }
         appCatalogAdapter.start()
         settingsSection = SettingsScreen.Section.entries.firstOrNull {
@@ -112,6 +117,11 @@ class LauncherActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        session.refreshAsync {
+            if (!isFinishing && !isDestroyed) {
+                if (page == Page.RENTAL_GATE) showHome() else admit()
+            }
+        }
         if (!admit()) return
         if (page == Page.RENTAL_GATE) {
             showHome()
@@ -167,7 +177,7 @@ class LauncherActivity : Activity() {
 
     /** One admission check for every path that can reveal the normal desktop. */
     private fun admit(): Boolean {
-        val state = access.refresh()
+        val state = session.current()
         if (state.allowsHome) return true
         if (page != Page.RENTAL_GATE || renderedGateState != state) renderGate(state)
         return false
@@ -183,13 +193,27 @@ class LauncherActivity : Activity() {
         searchUpdate?.let(main::removeCallbacks)
         desktopBars.apply(edgeToEdge = true)
         setContentView(LeaseGateView(this).render(
-            state, access.developerControl(this) {
-                val next = access.refresh(); if (next.allowsHome) showHome() else renderGate(next)
-            }, access.checkout(),
-            retry = { val next = access.refresh(); if (next.allowsHome) showHome() else renderGate(next) },
+            state, access.developerControl(this, ::onDevelopmentChanged), access.checkout(),
+            retry = { session.refreshAsync { if (!isFinishing && !isDestroyed) onDevelopmentChanged() } },
             network = { openAndroidSettings(Settings.ACTION_WIFI_SETTINGS) },
-            changed = { val next = access.refresh(); if (next.allowsHome) showHome() else renderGate(next) }, gateMessage = access.gateMessage
+            changed = ::onDevelopmentChanged,
+            gateMessage = if (state == DeviceAccess.CHECKING) null else access.gateMessage,
+            environmentLabel = session.label
         ))
+    }
+
+    private fun onDevelopmentChanged() {
+        if (isFinishing || isDestroyed) return
+        if (renderedGeneration != session.generation) {
+            homeSearch?.dismiss()
+            // Remove the old business screen stack; retain only the new session.
+            startActivity(Intent(this, LauncherActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            finish()
+            return
+        }
+        val next = session.current()
+        if (next.allowsHome) showHome() else renderGate(next)
     }
 
     private fun showHome() {
@@ -201,10 +225,15 @@ class LauncherActivity : Activity() {
         val screen = HomeScreen(
             activity = this,
             previewUnenforced = access.current() == DeviceAccess.PREVIEW_UNENFORCED,
-            developer = access.developerAction(this) { showHome() },
+            developer = access.developerAction(this, ::onDevelopmentChanged),
+            environmentLabel = session.label,
             onAction = ::openQuickAction,
             onSearch = ::showHomeSearch,
-            onSos = { if (admit()) startActivity(Intent(this, SosActivity::class.java)) },
+            onSos = {
+                EmergencyGuidance.show(this, if (session.allowsPrototype && session.current().allowsHome) {
+                    { if (session.allowsPrototype && admit()) startActivity(Intent(this, SosActivity::class.java)) }
+                } else null)
+            },
             onWeather = {
                 if (admit()) {
                     returningFromWeather = true
@@ -212,7 +241,7 @@ class LauncherActivity : Activity() {
                 }
             },
             onCompanion = {
-                if (admit()) startActivity(Intent(this, DemoActivity::class.java)
+                if (admit() && prototypeAvailable()) startActivity(Intent(this, DemoActivity::class.java)
                     .putExtra(DemoActivity.EXTRA_OPEN_CHAT, true))
             }
         )
@@ -221,6 +250,7 @@ class LauncherActivity : Activity() {
 
     private fun openQuickAction(destination: HomeAction) {
         if (!admit()) return
+        if (destination != HomeAction.ALL_APPS && destination != HomeAction.SETTINGS && !prototypeAvailable()) return
         when (destination) {
             HomeAction.ALL_APPS -> showAllApps()
             HomeAction.FAMILY_CALL -> startActivity(Intent(this, FamilyCallActivity::class.java))
@@ -237,6 +267,12 @@ class LauncherActivity : Activity() {
             }
 
         }
+    }
+
+    private fun prototypeAvailable(): Boolean {
+        if (session.allowsPrototype) return true
+        Toast.makeText(this, "服务尚未接入，请联系现场人员或设备提供方", Toast.LENGTH_LONG).show()
+        return false
     }
 
     private fun openContent(section: String) {

@@ -58,7 +58,10 @@ android {
         }
     }
     sourceSets {
-        getByName("debug").java.srcDir("src/preview/java")
+        getByName("debug").java.srcDirs("src/preview/java", "src/demo/java")
+        getByName("localDevelopment").java.srcDir("src/demo/java")
+        getByName("debug").res.srcDir("src/demo/res")
+        getByName("localDevelopment").res.srcDir("src/demo/res")
         getByName("protoTest").java.srcDir("src/remote/java")
         getByName("release").java.srcDir("src/remote/java")
     }

@@ -17,9 +17,9 @@ class EnvironmentPolicyTest {
     }
 
     @Test fun endpointsAreSeparatedAndValidated() {
-        val policy = EnvironmentPolicy(BuildIdentity.DEV, "https://proto.example.com/api", "https://api.example.com/")
+        val policy = EnvironmentPolicy(BuildIdentity.DEV, "https://proto.example.com", "https://api.example.com/")
         assertEquals(EndpointStatus.NotApplicable, policy.endpoint(RuntimeEnvironment.MOCK))
-        assertEquals(EndpointStatus.Configured("https://proto.example.com/api/"), policy.endpoint(RuntimeEnvironment.TEST))
+        assertEquals(EndpointStatus.Configured("https://proto.example.com/"), policy.endpoint(RuntimeEnvironment.TEST))
         assertEquals(EndpointStatus.Configured("https://api.example.com/"), policy.endpoint(RuntimeEnvironment.PROD))
         assertEquals(EndpointStatus.Missing, EnvironmentPolicy(BuildIdentity.TEST, "", "").endpoint(RuntimeEnvironment.TEST))
         listOf("http://example.com", "https://localhost", "https://127.0.0.1", "https://host.local",
@@ -27,6 +27,20 @@ class EnvironmentPolicyTest {
             .forEach { url ->
                 assertEquals(url, EndpointStatus.Invalid, EnvironmentPolicy(BuildIdentity.PROD, "", url).endpoint(RuntimeEnvironment.PROD))
             }
+    }
+
+    @Test fun rejectsPathsAndCanonicalOriginCollision() {
+        listOf("https://example.com/api", "https://example.com//", "https://example.com/%2F",
+            "https://example.com/.", "https://example.com:", "https://example.com.",
+            "https://[::1]", "https://127.1", "https://0x7f.0.0.1").forEach { url ->
+            assertEquals(url, EndpointStatus.Invalid, EnvironmentPolicy(BuildIdentity.TEST, url, "").endpoint(RuntimeEnvironment.TEST))
+        }
+        val collision = EnvironmentPolicy(BuildIdentity.DEV, "HTTPS://EXAMPLE.COM:443/", "https://example.com")
+        assertEquals(EndpointStatus.Invalid, collision.endpoint(RuntimeEnvironment.TEST))
+        assertEquals(EndpointStatus.Invalid, collision.endpoint(RuntimeEnvironment.PROD))
+        val distinct = EnvironmentPolicy(BuildIdentity.DEV, "HTTPS://EXAMPLE.COM:443/", "https://example.com:8443")
+        assertEquals(EndpointStatus.Configured("https://example.com/"), distinct.endpoint(RuntimeEnvironment.TEST))
+        assertEquals(EndpointStatus.Configured("https://example.com:8443/"), distinct.endpoint(RuntimeEnvironment.PROD))
     }
 
     @Test(expected = IllegalArgumentException::class)

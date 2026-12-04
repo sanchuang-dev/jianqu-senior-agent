@@ -29,6 +29,7 @@ internal class HomeScreen(
     private val activity: Activity,
     private val previewUnenforced: Boolean,
     private val developer: (() -> Unit)?,
+    private val environmentLabel: String?,
     private val onAction: (HomeAction) -> Unit,
     private val onSearch: () -> Unit,
     private val onSos: () -> Unit,
@@ -123,6 +124,8 @@ internal class HomeScreen(
         root.addView(header, LinearLayout.LayoutParams(-1, -2))
         if (previewUnenforced) {
             root.addView(text("公开预览 · 租赁未接入", JianquTypography.captionSp, muted))
+        } else if (environmentLabel != null) {
+            root.addView(text(environmentLabel, JianquTypography.captionSp, muted))
         }
         val scroll = ScrollView(activity).apply {
             clipToPadding = false
@@ -315,7 +318,7 @@ internal class HomeScreen(
         HomeAction.entries.filter { it.header }.forEach { item ->
             iconButton(item.iconRes, item.title) { onAction(item) }
         }
-        iconButton(R.drawable.jq_home_alarm, "SOS 紧急求助，当前为未接入真实求救功能的原型") {
+        iconButton(R.drawable.jq_home_alarm, "SOS 紧急求助指引，真实服务尚未接入") {
             onSos()
         }
     }

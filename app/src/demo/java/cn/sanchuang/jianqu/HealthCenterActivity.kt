@@ -20,7 +20,7 @@ internal class HealthCenterActivity : ServicePreviewActivity() {
         rehabChecked.clear()
         rehab = false
     }
-    override fun onResume() { super.onResume(); render() }
+    override fun onResume() { super.onResume(); if (!cn.sanchuang.jianqu.environment.EnvironmentSession.get(this).allowsPrototype) { finish(); return }; render() }
     @Deprecated("Prototype navigation")
     override fun onBackPressed() {
         if (rehab) { rehab = false; render() } else finish()

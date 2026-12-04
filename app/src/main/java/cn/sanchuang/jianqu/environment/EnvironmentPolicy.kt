@@ -28,18 +28,30 @@ internal class EnvironmentPolicy(
     fun endpoint(environment: RuntimeEnvironment): EndpointStatus {
         require(identity.permits(environment)) { "Environment not allowed for this build" }
         if (environment == RuntimeEnvironment.MOCK) return EndpointStatus.NotApplicable
-        val value = (if (environment == RuntimeEnvironment.TEST) testUrl else prodUrl).trim()
+        val selected = parseOrigin(if (environment == RuntimeEnvironment.TEST) testUrl else prodUrl)
+        if (identity == BuildIdentity.DEV && selected is EndpointStatus.Configured &&
+            parseOrigin(if (environment == RuntimeEnvironment.TEST) prodUrl else testUrl) == selected
+        ) return EndpointStatus.Invalid
+        return selected
+    }
+
+    private fun parseOrigin(raw: String): EndpointStatus {
+        val value = raw.trim()
         if (value.isEmpty()) return EndpointStatus.Missing
         val uri = try { URI(value) } catch (_: java.net.URISyntaxException) {
             return EndpointStatus.Invalid
         }
-        val host = uri.host?.lowercase()?.trimEnd('.') ?: return EndpointStatus.Invalid
+        val host = uri.host?.lowercase(java.util.Locale.ROOT) ?: return EndpointStatus.Invalid
         if (!uri.scheme.equals("https", ignoreCase = true) ||
             uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null ||
             host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
-            !host.contains('.') || host.matches(Regex("[0-9.]+")) ||
-            (uri.port != -1 && uri.port !in 1..65535)
+            (uri.rawPath != "" && uri.rawPath != "/") ||
+            host.endsWith('.') || !host.contains('.') || host.contains(':') ||
+            !host.substringAfterLast('.').matches(Regex("[a-z][a-z0-9-]*")) ||
+            (uri.port != -1 && uri.port !in 1..65535) ||
+            uri.rawAuthority?.endsWith(':') == true
         ) return EndpointStatus.Invalid
-        return EndpointStatus.Configured(value.trimEnd('/') + "/")
+        val port = if (uri.port == -1 || uri.port == 443) "" else ":${uri.port}"
+        return EndpointStatus.Configured("https://$host$port/")
     }
 }
