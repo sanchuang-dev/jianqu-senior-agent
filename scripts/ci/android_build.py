@@ -95,7 +95,7 @@ def prepare():
                       os.getenv(TEST, ""), os.getenv(PROD, ""))
     PLAN.parent.mkdir(parents=True, exist_ok=True)
     PLAN.write_text(json.dumps(plan), encoding="utf-8")
-    name = "jianqu-" + (plan["branch"] or "pr-quality") + ("-configuration-blocked" if plan["mode"] == "branch" and not plan["configurationReady"] else "") + "-" + os.environ["GITHUB_SHA"]
+    name = "jianqu-" + (plan["branch"] or "pr-quality") + ("-configuration-blocked" if plan["mode"] == "branch" and not plan["configurationReady"] else "") + "-" + os.environ["GITHUB_SHA"] + "-a" + os.environ["GITHUB_RUN_ATTEMPT"]
     # Only canonical public origins, never raw variable text, cross step boundaries.
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
         for key, value in ((TEST, plan["test"]), (PROD, plan["prod"]),
