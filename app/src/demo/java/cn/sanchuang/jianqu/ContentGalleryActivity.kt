@@ -1,6 +1,7 @@
 package cn.sanchuang.jianqu
 
 import android.app.Activity
+import cn.sanchuang.jianqu.environment.EnvironmentSession
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -82,6 +83,7 @@ class ContentGalleryActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!EnvironmentSession.get(this).allowsPrototype) { finish(); return }
         // Shared-device privacy: never restore an album or browsing session.
         screen = if (section == ALBUM) Screen.ALBUM_GATE else Screen.LIST
         draw()
@@ -100,6 +102,7 @@ class ContentGalleryActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!EnvironmentSession.get(this).allowsPrototype) { finish(); return }
         if (returnFromBackground) {
             returnFromBackground = false
             draw()

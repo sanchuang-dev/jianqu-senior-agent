@@ -54,7 +54,7 @@ internal class LeaseGateView(private val activity: Activity) {
     private fun action(parent: LinearLayout, title: String, primary: Boolean = false, top: Int = 10, run: () -> Unit) =
         add(parent, button(title, primary, run), top)
 
-    private fun welcome(state: DeviceAccess, pending: Boolean, developer: Boolean): LinearLayout {
+    private fun welcome(state: DeviceAccess, pending: Boolean, developer: Boolean, environmentLabel: String?): LinearLayout {
         val pane = column().apply {
             gravity = if (wide) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
             setPadding(dp(if (wide) 22 else 8), dp(8), dp(if (wide) 24 else 8), dp(8))
@@ -78,12 +78,13 @@ internal class LeaseGateView(private val activity: Activity) {
             DeviceAccess.OFFLINE_BLOCKED -> "请检查网络后重新验证。"
             else -> "请稍后重新检查设备状态。"
         }, JianquTypography.bodySp, ui.muted, 12)
-        if (developer) intro("本地开发 · 所有订单与授权均为模拟", JianquTypography.captionLargeSp, ui.muted, 16)
+        environmentLabel?.let { intro(it, JianquTypography.captionLargeSp, ui.muted, 16) }
+        if (developer) intro("本地开发 · 所有订单与授权均为模拟", JianquTypography.captionLargeSp, ui.muted, 8)
         return pane
     }
 
     fun render(state: DeviceAccess, developer: View?, checkout: LeaseCheckout?,
-               retry: () -> Unit, network: () -> Unit, changed: () -> Unit, gateMessage: String? = null): View {
+               retry: () -> Unit, network: () -> Unit, changed: () -> Unit, gateMessage: String? = null, environmentLabel: String? = null): View {
         val root = FrameLayout(activity).apply { setBackgroundColor(ui.background) }
         root.addView(ImageView(activity).apply {
             setImageResource(R.drawable.jq_daylight_background)
@@ -111,7 +112,7 @@ internal class LeaseGateView(private val activity: Activity) {
         }
         val rentalPage = state == DeviceAccess.NOT_RENTED || state == DeviceAccess.EXPIRED
         val pending = rentalPage && checkout?.phase == CheckoutPhase.PENDING
-        val intro = welcome(state, pending, developer != null)
+        val intro = welcome(state, pending, checkout != null, environmentLabel)
         val card = column().apply {
             val padding = dp(if (wide) 18 else 20)
             setPadding(padding, padding, padding, padding)
@@ -147,7 +148,7 @@ internal class LeaseGateView(private val activity: Activity) {
             })
         }
         addUtility(utility(R.drawable.ic_jq_network, "网络", "网络设置", network))
-        addUtility(utility(R.drawable.ic_jq_support, "客服", "扫码联系客服") { showSupport() })
+        addUtility(utility(R.drawable.ic_jq_support, "客服", "查看客服信息") { showSupport() })
         developer?.let {
             it.background = utilityFeedback()
             if (it is TextView) {
@@ -165,6 +166,8 @@ internal class LeaseGateView(private val activity: Activity) {
             addUtility(it)
         }
         add(intro, utilities, 18)
+        // Never make access to emergency guidance conditional on rental or network.
+        action(intro, "紧急求助指引", false, 8) { EmergencyGuidance.show(activity) }
 
         if (wide) {
             val content = row()

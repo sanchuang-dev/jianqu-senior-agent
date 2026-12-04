@@ -1,6 +1,7 @@
 package cn.sanchuang.jianqu
 
 import android.app.Activity
+import cn.sanchuang.jianqu.environment.EnvironmentSession
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.Gravity
@@ -42,6 +43,7 @@ class SosActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!EnvironmentSession.get(this).allowsPrototype) { finish(); return }
         // Never restore another shared-device user's simulated distress state.
         step = Step.INTRO
         render()
@@ -60,6 +62,7 @@ class SosActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!EnvironmentSession.get(this).allowsPrototype) { finish(); return }
         if (redrawAfterBackground) {
             redrawAfterBackground = false
             render()

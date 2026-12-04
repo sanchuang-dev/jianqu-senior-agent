@@ -1,6 +1,7 @@
 package cn.sanchuang.jianqu
 
 import android.app.Activity
+import cn.sanchuang.jianqu.environment.EnvironmentSession
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
@@ -69,7 +70,7 @@ internal abstract class ServicePreviewActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
     }
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); render() }
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); if (!EnvironmentSession.get(this).allowsPrototype) { finish(); return }; render() }
     override fun onConfigurationChanged(newConfig: Configuration) { super.onConfigurationChanged(newConfig); render() }
     protected abstract fun render()
 }
@@ -80,7 +81,7 @@ internal class StorefrontActivity : ServicePreviewActivity() {
     private val categories = listOf("优惠购", "本地好物", "社区福利")
     private val descriptions = listOf("专享折扣 · 优惠商品", "家门口的精选好物", "邻里活动与生活福利")
     override fun onStop() { super.onStop(); selected = 0 }
-    override fun onResume() { super.onResume(); render() }
+    override fun onResume() { super.onResume(); if (!EnvironmentSession.get(this).allowsPrototype) { finish(); return }; render() }
     override fun render() {
         val hero = panel(ui.storeIcon, null).apply {
             line(this, "惠享 · 本地优惠", JianquTypography.bodyLargeSp, ui.accentStrong, true, 0)

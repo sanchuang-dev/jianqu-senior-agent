@@ -1,6 +1,7 @@
 package cn.sanchuang.jianqu
 
 import android.app.Activity
+import cn.sanchuang.jianqu.environment.EnvironmentSession
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
@@ -51,6 +52,7 @@ class FamilyCallActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!EnvironmentSession.get(this).allowsPrototype) { finish(); return }
         // Intentionally ignore savedInstanceState: do not resurrect shared-device contacts.
         draw()
     }
@@ -69,6 +71,7 @@ class FamilyCallActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!EnvironmentSession.get(this).allowsPrototype) { finish(); return }
         if (needsRedrawAfterBackground) {
             needsRedrawAfterBackground = false
             draw()
