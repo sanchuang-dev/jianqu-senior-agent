@@ -172,6 +172,7 @@ internal class RemoteDeviceAccess(
         checkout?.close()
         checkoutCredential = credential
         checkout = credential?.let { RemoteCheckout(app, binding, client, it) { requestRefresh {} } }
+        if (foreground) checkout?.foreground()
     }
 
     override fun checkout(): LeaseCheckout? = checkout

@@ -18,9 +18,13 @@ internal class RemoteCheckout(
 ) : LeaseCheckout {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
-    private val prefs = app.getSharedPreferences("jianqu_rental_" + binding.storageKey, Context.MODE_PRIVATE)
-    private val pendingKey = "pending_order_key"
-    private val activeOrderKey = "active_order_id"
+    private val prefs = app.getSharedPreferences("jianqu_rental_" + binding.storageKey + "_" + credential.deviceId, Context.MODE_PRIVATE)
+    private val journal = RentalOrderJournal(
+        read = { prefs.getString("order_journal_v1", null) },
+        write = { value -> prefs.edit().putString("order_journal_v1", value).commit() }
+    )
+    private var storageFailed = false
+    private var requestEpoch = 0L
     private var changed: (() -> Unit)? = null
     private var closed = false
     private var foreground = false
@@ -43,7 +47,7 @@ internal class RemoteCheckout(
 
     private val poll = object : Runnable {
         override fun run() {
-            if (closed || !foreground) return
+            if (!usable()) return
             val current = order ?: return
             if (phase == CheckoutPhase.PENDING || phase == CheckoutPhase.CONFIRMING || phase == CheckoutPhase.PAID_PENDING) {
                 fetchOrder(current.orderId, quiet = true)
@@ -77,10 +81,28 @@ internal class RemoteCheckout(
         return true
     }
 
-    private fun idempotencyKey(): String = prefs.getString(pendingKey, null)
-        ?: UUID.randomUUID().toString().also { prefs.edit().putString(pendingKey, it).commit() }
-
-    private fun clearKey() { prefs.edit().remove(pendingKey).apply() }
+    private fun persist(operation: () -> Boolean): Boolean = try { operation() } catch (_: RuntimeException) { false }
+    private fun usable() = !closed && foreground && !storageFailed && call == null
+    private fun storageFailure() {
+        storageFailed = true
+        phase = CheckoutPhase.UNAVAILABLE
+        message = "无法安全保存订单恢复信息，请联系设备提供方。不要重复下单或付款。"
+        notifyChanged()
+    }
+    private fun saved(): RentalOrderJournal.Entry? {
+        return try { journal.current() } catch (_: RuntimeException) { storageFailure(); null }
+    }
+    private fun invalidateRequest() {
+        requestEpoch++
+        val old = call
+        call = null
+        old?.cancel()
+    }
+    private fun accepted(epoch: Long): Boolean = !closed && foreground && epoch == requestEpoch
+    private fun recover(entry: RentalOrderJournal.Pending) {
+        if (!usable() || now() < retryAt) return
+        create(entry)
+    }
 
     private fun schedulePoll() {
         main.removeCallbacks(poll)
@@ -91,26 +113,36 @@ internal class RemoteCheckout(
 
     override fun load(changed: () -> Unit) {
         this.changed = changed
-        if (closed) return
-        if (phase == CheckoutPhase.IDLE) {
-            val saved = prefs.getString(activeOrderKey, null)
-            if (saved != null) {
+        if (!usable()) return
+        val entry = saved()
+        if (storageFailed) return
+        when (entry) {
+            is RentalOrderJournal.Active -> {
                 phase = CheckoutPhase.LOADING
                 notifyChanged()
-                fetchOrder(saved, quiet = false)
-            } else fetchPlans()
-        } else if (phase == CheckoutPhase.UNAVAILABLE) fetchPlans()
+                fetchOrder(entry.orderId, quiet = false)
+            }
+            is RentalOrderJournal.Pending -> {
+                // First render never replays a write. Explicit recovery uses exactly the saved plan/key.
+                if (phase == CheckoutPhase.IDLE) {
+                    phase = CheckoutPhase.UNAVAILABLE
+                    message = "上次下单结果待确认。重新加载将恢复原订单，不创建新的付款请求。"
+                    notifyChanged()
+                } else if (phase == CheckoutPhase.UNAVAILABLE) recover(entry)
+            }
+            null -> if (phase == CheckoutPhase.IDLE || phase == CheckoutPhase.UNAVAILABLE) fetchPlans()
+        }
     }
 
     private fun fetchPlans() {
-        if (now() < retryAt) { notifyChanged(); return }
-        call?.cancel()
+        if (!usable() || now() < retryAt) { notifyChanged(); return }
+        val epoch = ++requestEpoch
         phase = CheckoutPhase.LOADING
         message = null
         notifyChanged()
         call = client.rentalPlans(credential) { result ->
             main.post {
-                if (closed) return@post
+                if (!accepted(epoch)) return@post
                 call = null
                 when (result) {
                     is RentalResult.Success -> {
@@ -131,13 +163,13 @@ internal class RemoteCheckout(
     }
 
     override fun choose(planId: String) {
-        if (closed || (phase != CheckoutPhase.READY && phase != CheckoutPhase.FAILED && phase != CheckoutPhase.TIMED_OUT && phase != CheckoutPhase.CANCELLED && phase != CheckoutPhase.CLOSED)) return
+        if (!usable() || saved() != null || (phase != CheckoutPhase.READY && phase != CheckoutPhase.FAILED && phase != CheckoutPhase.TIMED_OUT && phase != CheckoutPhase.CANCELLED && phase != CheckoutPhase.CLOSED)) return
         selectedPlan = plans.firstOrNull { it.planId == planId } ?: selectedPlan
         notifyChanged()
     }
 
     override fun start() {
-        if (closed || phase == CheckoutPhase.CREATING || phase == CheckoutPhase.CONFIRMING) return
+        if (!usable() || phase == CheckoutPhase.CREATING || phase == CheckoutPhase.CONFIRMING) return
         if (order != null) {
             val existing = order!!
             if (existing.orderState == "open" && existing.paymentState == "pending") {
@@ -149,27 +181,43 @@ internal class RemoteCheckout(
         if (phase != CheckoutPhase.READY && phase != CheckoutPhase.FAILED && phase != CheckoutPhase.TIMED_OUT &&
             phase != CheckoutPhase.CANCELLED && phase != CheckoutPhase.CLOSED) return
         if (now() < retryAt) { message = failureHint(RentalFailure.LIMITED); notifyChanged(); return }
+        val existing = saved()
+        if (storageFailed) return
+        if (existing is RentalOrderJournal.Active) {
+            fetchOrder(existing.orderId, quiet = false)
+            return
+        }
         val plan = selectedPlan ?: return
+        val entry = existing as? RentalOrderJournal.Pending ?: RentalOrderJournal.Pending(plan.planId, UUID.randomUUID().toString())
+        if (entry.planId != plan.planId) {
+            phase = CheckoutPhase.UNAVAILABLE
+            message = "存在待确认的原订单，请先重新加载恢复。"
+            notifyChanged()
+            return
+        }
+        if (existing == null && !persist { journal.begin(entry) }) { storageFailure(); return }
+        create(entry)
+    }
+
+    private fun create(entry: RentalOrderJournal.Pending) {
+        if (!usable() || now() < retryAt) return
+        val epoch = ++requestEpoch
         phase = CheckoutPhase.CREATING
         message = null
         notifyChanged()
-        call?.cancel()
-        call = client.createRentalOrder(credential, plan.planId, idempotencyKey()) { result ->
+        call = client.createRentalOrder(credential, entry.planId, entry.key) { result ->
             main.post {
-                if (closed) return@post
+                if (!accepted(epoch)) return@post
                 call = null
                 when (result) {
                     is RentalResult.Success -> {
-                        clearKey()
-                        prefs.edit().putString(activeOrderKey, result.value.orderId).apply()
                         apply(result.value)
                     }
                     is RentalResult.Failure -> {
-                        if (result.reason == RentalFailure.INPUT || result.reason == RentalFailure.CONFLICT ||
-                            result.reason == RentalFailure.NOT_FOUND || result.reason == RentalFailure.ENVIRONMENT) clearKey()
+                        // A later rejection cannot establish that an earlier timed-out write did not commit.
                         limit(result)
-                        phase = CheckoutPhase.FAILED
-                        if (message == null) message = failureHint(result.reason)
+                        phase = CheckoutPhase.UNAVAILABLE
+                        if (message == null) message = failureHint(result.reason) + " 原订单结果待确认，请重新加载恢复。"
                     }
                 }
                 notifyChanged()
@@ -178,9 +226,16 @@ internal class RemoteCheckout(
     }
 
     override fun refresh() {
-        if (closed) return
+        if (!usable()) return
         val current = order
-        if (current == null) { fetchPlans(); return }
+        if (current == null) {
+            when (val entry = saved()) {
+                is RentalOrderJournal.Active -> fetchOrder(entry.orderId, quiet = false)
+                is RentalOrderJournal.Pending -> recover(entry)
+                null -> if (!storageFailed) fetchPlans()
+            }
+            return
+        }
         if (now() < retryAt) { notifyChanged(); return }
         if (phase == CheckoutPhase.PENDING) phase = CheckoutPhase.CONFIRMING
         message = null
@@ -189,19 +244,19 @@ internal class RemoteCheckout(
     }
 
     private fun fetchOrder(orderId: String, quiet: Boolean) {
-        call?.cancel()
+        if (!usable() || now() < retryAt) { schedulePoll(); return }
+        val epoch = ++requestEpoch
         call = client.rentalOrder(credential, orderId) { result ->
             main.post {
-                if (closed) return@post
+                if (!accepted(epoch)) return@post
                 call = null
                 when (result) {
                     is RentalResult.Success -> apply(result.value)
                     is RentalResult.Failure -> {
-                        if (!quiet) {
-                            limit(result)
-                            if (message == null) message = failureHint(result.reason)
-                            if (order == null) phase = CheckoutPhase.UNAVAILABLE
-                        }
+                        limit(result)
+                        if (!quiet || result.reason == RentalFailure.LIMITED) message = failureHint(result.reason)
+                        if (order == null) phase = CheckoutPhase.UNAVAILABLE
+                        else if (phase == CheckoutPhase.CONFIRMING) phase = CheckoutPhase.PENDING
                     }
                 }
                 notifyChanged()
@@ -210,19 +265,19 @@ internal class RemoteCheckout(
     }
 
     override fun cancel() {
-        if (closed) return
+        if (!usable() || now() < retryAt) return
         val current = order ?: return
         if (current.orderState != "open" || current.paymentState == "paid") return
         phase = CheckoutPhase.CONFIRMING
         message = null
         notifyChanged()
-        call?.cancel()
+        val epoch = ++requestEpoch
         call = client.cancelRentalOrder(credential, current.orderId) { result ->
             main.post {
-                if (closed) return@post
+                if (!accepted(epoch)) return@post
                 call = null
                 when (result) {
-                    is RentalResult.Success -> { clearKey(); apply(result.value) }
+                    is RentalResult.Success -> apply(result.value)
                     is RentalResult.Failure -> {
                         limit(result)
                         phase = CheckoutPhase.PENDING
@@ -235,16 +290,17 @@ internal class RemoteCheckout(
     }
 
     override fun simulate(): Boolean {
-        if (closed || phase != CheckoutPhase.PENDING) return false
+        if (!usable() || now() < retryAt || phase != CheckoutPhase.PENDING ||
+            binding.environment != cn.sanchuang.jianqu.environment.RuntimeEnvironment.TEST) return false
         val payment = order?.payment ?: return false
         if (!payment.simulated || payment.state != "pending") return false
         phase = CheckoutPhase.CONFIRMING
         message = "正在请求 TEST 模拟支付渠道确认，请勿重复付款。"
         notifyChanged()
-        call?.cancel()
+        val epoch = ++requestEpoch
         call = client.simulatePayment(credential, payment.intentId) { result ->
             main.post {
-                if (closed) return@post
+                if (!accepted(epoch)) return@post
                 call = null
                 when (result) {
                     is RentalResult.Success -> apply(result.value)
@@ -263,12 +319,11 @@ internal class RemoteCheckout(
     }
 
     private fun apply(value: RentalOrderView) {
+        val terminal = value.paymentState == "pending" && (value.orderState == "cancelled" || value.orderState == "closed") ||
+            value.fulfillmentState == "fulfilled" && value.orderState == "closed"
+        if (!(terminal && saved() == null && order?.orderId == value.orderId) &&
+            !persist { journal.accept(value.orderId, terminal) }) { storageFailure(); return }
         order = value
-        if (value.orderState == "cancelled" || value.fulfillmentState == "fulfilled" && value.orderState == "closed" || value.orderState == "closed" && value.paymentState == "pending") {
-            prefs.edit().remove(activeOrderKey).apply()
-        } else {
-            prefs.edit().putString(activeOrderKey, value.orderId).apply()
-        }
         message = null
         phase = when {
             value.fulfillmentState == "fulfilled" -> CheckoutPhase.FULFILLED
@@ -281,7 +336,6 @@ internal class RemoteCheckout(
         }
         if (phase == CheckoutPhase.FULFILLED && !fulfilledNotified) {
             fulfilledNotified = true
-            clearKey()
             onFulfilled()
         }
         schedulePoll()
@@ -289,12 +343,24 @@ internal class RemoteCheckout(
 
     override fun foreground() {
         foreground = true
+        if (phase != CheckoutPhase.IDLE && !storageFailed) {
+            when (val entry = saved()) {
+                is RentalOrderJournal.Active -> fetchOrder(entry.orderId, quiet = false)
+                is RentalOrderJournal.Pending -> {
+                    phase = CheckoutPhase.UNAVAILABLE
+                    message = "上次下单结果待确认，请重新加载恢复。"
+                }
+                null -> if (phase == CheckoutPhase.LOADING) phase = CheckoutPhase.IDLE
+            }
+        }
         schedulePoll()
     }
 
     override fun background() {
         foreground = false
         main.removeCallbacks(poll)
+        invalidateRequest()
+        changed = null
     }
 
     fun close() {

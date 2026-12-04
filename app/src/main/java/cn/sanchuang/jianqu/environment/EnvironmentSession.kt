@@ -50,7 +50,7 @@ internal class EnvironmentSession private constructor(context: Context) {
 
     fun switch(target: RuntimeEnvironment): String? {
         val phase = services.checkout()?.phase
-        val pending = phase == CheckoutPhase.PENDING || phase?.busy == true
+        val pending = phase == CheckoutPhase.PENDING || phase == CheckoutPhase.PAID_PENDING || phase?.busy == true
         selection.rejection(target, pending)?.let { return it }
         if (target == environment) return null
         if (services.pairing()?.submitting == true) return "设备配对正在提交，请等待结果后再切换环境"
