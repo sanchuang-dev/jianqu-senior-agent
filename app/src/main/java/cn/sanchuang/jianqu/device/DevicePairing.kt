@@ -7,14 +7,13 @@ import android.os.SystemClock
 import android.provider.Settings
 import okhttp3.Call
 
-internal data class PairingPresentation(val state: PairingState, val hint: String?, val limited: Boolean)
+internal data class PairingPresentation(val state: PairingState, val hint: String?, val limited: Boolean, val disabledFact: Boolean = false)
 
 /** Main-thread owner of the current scoped enrollment. Observers belong to the visible Activity. */
-internal class DevicePairing(context: Context, binding: DeviceBinding) {
+internal class DevicePairing(context: Context, binding: DeviceBinding, private val client: DeviceHttpsClient) {
     private val app = context.applicationContext
     private val store = KeystoreDeviceIdentity(app, binding)
     private val journal = PairingJournal(store)
-    private val client = DeviceHttpsClient(binding)
     private val main = Handler(Looper.getMainLooper())
     private val observers = mutableSetOf<() -> Unit>()
     private val throttle = app.getSharedPreferences("jianqu_pairing_limit_" + binding.storageKey, Context.MODE_PRIVATE)
@@ -49,7 +48,25 @@ internal class DevicePairing(context: Context, binding: DeviceBinding) {
     }
     init { scheduleWake() }
 
-    fun presentation() = PairingPresentation(state, hint, limited())
+    fun presentation() = PairingPresentation(state, hint, limited(), journal.disabledFact())
+    fun credential(): DeviceCredential? {
+        val value = journal.credential()
+        // A Keystore failure discovered by the reader must also update the pairing UI.
+        if (value == null && state == PairingState.CREDENTIAL_PRESENT) state = journal.state()
+        return value
+    }
+    fun matches(credential: DeviceCredential) = journal.matchesCredential(credential)
+    fun verified(credential: DeviceCredential): Boolean {
+        val ok = journal.clearMarkerAfterCredentialVerification(credential)
+        if (!ok) notifyChanged()
+        return ok
+    }
+    fun reject(credential: DeviceCredential, reason: AdmissionRejection): Boolean {
+        val ok = journal.reject(credential, reason)
+        hint = if (ok) null else "无法确认凭证清理，请联系运营人员。"
+        notifyChanged()
+        return ok
+    }
     val submitting get() = journal.submitting
     fun observe(observer: () -> Unit) { if (!closed) observers.add(observer) }
     fun removeObserver(observer: () -> Unit) { observers.remove(observer) }
@@ -112,6 +129,5 @@ internal class DevicePairing(context: Context, binding: DeviceBinding) {
         journal.close()
         call?.cancel()
         call = null
-        client.close()
     }
 }

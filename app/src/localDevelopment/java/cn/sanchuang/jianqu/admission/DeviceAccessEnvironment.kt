@@ -66,7 +66,7 @@ internal object DeviceAccessEnvironment {
                 val target = options[index]
                 if (target == RuntimeEnvironment.PROD && target != session.environment)
                     AlertDialog.Builder(activity).setTitle("切换生产环境")
-                        .setMessage("生产环境涉及真实业务数据与资金。当前后台尚未接入，不会执行真实付款。")
+                        .setMessage("生产环境涉及真实业务数据。请确认具备访问授权；租赁及真实付款尚未接入。")
                         .setNegativeButton("取消", null).setPositiveButton("确认切换") { _, _ -> apply(target) }.show()
                 else apply(target)
             }.setNegativeButton("取消", null).show()

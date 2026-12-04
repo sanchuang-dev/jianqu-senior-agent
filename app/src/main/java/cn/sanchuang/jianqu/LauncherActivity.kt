@@ -30,7 +30,6 @@ import cn.sanchuang.jianqu.admission.DeviceAccess
 import cn.sanchuang.jianqu.environment.EnvironmentSession
 import cn.sanchuang.jianqu.admission.LeaseGateView
 import cn.sanchuang.jianqu.admission.EmergencyGuidance
-import cn.sanchuang.jianqu.device.DevicePairing
 import cn.sanchuang.jianqu.device.PairingPresentation
 import cn.sanchuang.jianqu.home.HomeAction
 import cn.sanchuang.jianqu.home.HomeScreen
@@ -55,9 +54,12 @@ class LauncherActivity : Activity() {
     private var renderedGeneration = -1L
     private var renderedGateState: DeviceAccess? = null
     private var renderedPairing: PairingPresentation? = null
-    private var observedPairing: DevicePairing? = null
-    private val pairingObserver: () -> Unit = {
-        if (!isFinishing && !isDestroyed && page == Page.RENTAL_GATE) admit()
+    private var renderedGateMessage: String? = null
+    private var resumed = false
+    private val admissionChanged: () -> Unit = {
+        if (resumed && !isFinishing && !isDestroyed) {
+            if (page == Page.RENTAL_GATE && session.current().allowsHome) showHome() else admit()
+        }
     }
     private val desktopBars by lazy { LauncherSystemBars(window) }
 
@@ -116,14 +118,7 @@ class LauncherActivity : Activity() {
         super.onUserLeaveHint()
     }
 
-    override fun onStart() {
-        super.onStart()
-        observedPairing = access.pairing()?.also { it.observe(pairingObserver) }
-    }
-
     override fun onStop() {
-        observedPairing?.removeObserver(pairingObserver)
-        observedPairing = null
         homeSearch?.dismiss()
         if (page == Page.ALL_APPS) restoreHomeOnResume = true
         super.onStop()
@@ -131,8 +126,10 @@ class LauncherActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        session.foreground(admissionChanged)
         session.refreshAsync {
-            if (!isFinishing && !isDestroyed) {
+            if (resumed && !isFinishing && !isDestroyed) {
                 if (page == Page.RENTAL_GATE) showHome() else admit()
             }
         }
@@ -150,6 +147,12 @@ class LauncherActivity : Activity() {
         } else if (page == Page.ALL_APPS) {
             refreshApps()
         }
+    }
+
+    override fun onPause() {
+        resumed = false
+        session.background()
+        super.onPause()
     }
 
     @Deprecated("Android back navigation callback; HOME must remain the root destination.")
@@ -193,8 +196,8 @@ class LauncherActivity : Activity() {
     private fun admit(): Boolean {
         val state = session.current()
         if (state.allowsHome) return true
-        val pairing = if (state == DeviceAccess.CHECKING) null else access.pairing()?.presentation()
-        if (page != Page.RENTAL_GATE || renderedGateState != state || renderedPairing != pairing) renderGate(state)
+        val pairing = if (state == DeviceAccess.CHECKING) null else access.pairingPresentation()
+        if (page != Page.RENTAL_GATE || renderedGateState != state || renderedPairing != pairing || renderedGateMessage != access.gateMessage) renderGate(state)
         return false
     }
 
@@ -206,7 +209,8 @@ class LauncherActivity : Activity() {
         val source = access
         val epoch = owner.generation
         val pairing = if (state == DeviceAccess.CHECKING) null else source.pairing()
-        renderedPairing = pairing?.presentation()
+        renderedPairing = if (state == DeviceAccess.CHECKING) null else source.pairingPresentation()
+        renderedGateMessage = source.gateMessage
         restoreHomeOnResume = false
         returningFromWeather = false
         appLoadVersion++
@@ -214,7 +218,7 @@ class LauncherActivity : Activity() {
         desktopBars.apply(edgeToEdge = true)
         setContentView(LeaseGateView(this).render(
             state, access.developerControl(this, ::onDevelopmentChanged), access.checkout(),
-            retry = { session.refreshAsync { if (!isFinishing && !isDestroyed) onDevelopmentChanged() } },
+            retry = { session.refreshAsync { if (resumed && !isFinishing && !isDestroyed) onDevelopmentChanged() } },
             network = { openAndroidSettings(Settings.ACTION_WIFI_SETTINGS) },
             changed = ::onDevelopmentChanged,
             gateMessage = if (state == DeviceAccess.CHECKING) null else access.gateMessage,
@@ -249,6 +253,7 @@ class LauncherActivity : Activity() {
         page = Page.HOME
         renderedGateState = null
         renderedPairing = null
+        renderedGateMessage = null
         desktopBars.apply(edgeToEdge = true)
         val screen = HomeScreen(
             activity = this,

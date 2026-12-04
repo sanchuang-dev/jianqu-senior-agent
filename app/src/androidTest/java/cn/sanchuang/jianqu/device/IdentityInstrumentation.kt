@@ -59,6 +59,20 @@ class IdentityInstrumentation : Instrumentation() {
             val controlName = "identity_instrumentation_$id"
             val control = targetContext.getSharedPreferences(controlName, Context.MODE_PRIVATE)
             val scopes = listOf(pending, saved, other, partial)
+            if (arguments.getString("phase") == "admission") {
+                AdmissionDeviceChecks.run(this, targetContext, pending, ::verify)
+                finish(Activity.RESULT_OK, Bundle().apply {
+                    putString("stream", "ADMISSION_DEVICE_PASS")
+                })
+                return
+            }
+            if (arguments.getString("phase") == "admissionNetwork") {
+                AdmissionDeviceChecks.network(this, targetContext, pending, ::verify)
+                finish(Activity.RESULT_OK, Bundle().apply {
+                    putString("stream", "ADMISSION_NETWORK_PASS")
+                })
+                return
+            }
             when (arguments.getString("phase")) {
                 "write" -> {
                     verify("all scopes empty", scopes.all { !prefs(it).contains("credential") && !prefs(it).contains("pending") })

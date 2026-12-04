@@ -44,9 +44,59 @@ class WeatherActivity : Activity() {
         setOnClickListener { click() }
     }
 
+    private val admission by lazy { cn.sanchuang.jianqu.environment.EnvironmentSession.get(this) }
+    private var visible = false
+    private var rendered = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        render()
+        if (admission.allowsPrototype && admission.current().allowsHome) {
+            rendered = true
+            render()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        visible = true
+        admission.foreground(::checkAdmission)
+        checkAdmission()
+    }
+
+    private fun checkAdmission() {
+        if (!visible || isFinishing || isDestroyed) return
+        when {
+            admission.current().allowsHome -> if (!rendered) {
+                rendered = true
+                render()
+            }
+            admission.current() == cn.sanchuang.jianqu.admission.DeviceAccess.CHECKING -> {
+                request?.cancel()
+                request = null
+                rendered = false
+                setContentView(label("正在验证设备租赁状态", JianquTypography.bodySp))
+            }
+            else -> {
+                request?.cancel()
+                request = null
+                rendered = false
+                setContentView(label("暂不能进入桌面", JianquTypography.bodySp))
+                startActivity(Intent(this, LauncherActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                finish()
+            }
+        }
+    }
+
+    override fun onPause() {
+        visible = false
+        admission.background()
+        if (!admission.allowsPrototype) {
+            request?.cancel()
+            request = null
+            rendered = false
+            setContentView(label("正在验证设备租赁状态", JianquTypography.bodySp))
+        }
+        super.onPause()
     }
 
     override fun onStop() {
