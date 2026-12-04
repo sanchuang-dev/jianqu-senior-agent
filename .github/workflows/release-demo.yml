@@ -37,6 +37,12 @@ jobs:
           [[ "$sha" == "$(git rev-parse origin/prod)" ]] || {
             echo '::error::Only accepted prod HEAD can be published'; exit 1;
           }
+      - name: Reject environment-aware source on legacy preview channel
+        run: |
+          if grep -q BUILD_IDENTITY app/build.gradle.kts; then
+            echo '::error::Legacy preview release is retired for environment-aware builds; use the branch delivery workflow.'
+            exit 1
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

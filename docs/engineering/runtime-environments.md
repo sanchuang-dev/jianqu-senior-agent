@@ -16,7 +16,7 @@ Dev 首次启动默认 MOCK，保存最后一次合法选择；Test 与 Prod 不
 
 ## 2. 现状与最小改造
 
-当前 dev 基线为 [7334874](https://github.com/sanchuang-dev/jianqu-senior-agent/commit/733487456ff7e2988946dac7f9a95d140511ff87)，已通过 [PR #48](https://github.com/sanchuang-dev/jianqu-senior-agent/pull/48) 整合 ENV-01 与此前 Launcher、租赁和应用目录成果；历史 #41/#43 已被吸收。ENV-02 实现：已有 EnvironmentSession、EnvironmentSelection、requestRefresh/close、generation 校验、single-flight、开发环境切换和 src/demo 源集隔离。RemoteDeviceAccess 仍为 fail-closed 占位，不含真实业务网络传输。此前本地 HEAD 1e504b0 与远程 3c0424f 内容一致；直连恢复后以同一文件树的 dev 7334874 对齐提交基线，保留原工作分支，不强推。
+当前 dev 基线为 [7334874](https://github.com/sanchuang-dev/jianqu-senior-agent/commit/733487456ff7e2988946dac7f9a95d140511ff87)，已通过 [PR #48](https://github.com/sanchuang-dev/jianqu-senior-agent/pull/48) 整合 ENV-01 与此前 Launcher、租赁和应用目录成果；历史 #41/#43 已被吸收。ENV-02 实现：已有 EnvironmentSession、EnvironmentSelection、requestRefresh/close、generation 校验、single-flight、开发环境切换和 src/demo 源集隔离。随后 ENV-03A/B 已由 PR #53/#55 合入真实设备认证与准入传输；缺失或无效地址仍 fail-closed。此前本地 HEAD 1e504b0 与远程 3c0424f 内容一致；直连恢复后以同一文件树的 dev 7334874 对齐提交基线，保留原工作分支，不强推。
 
 选择最小改造：沿用现有 buildTypes/sourceSets，而非为三种构建身份另建 flavor 组合矩阵。运行环境是 Dev 的运行时选择，不是 Gradle flavor。此处调整上一轮初步 flavor 建议，以保留已有安装身份与脚本。
 
@@ -64,6 +64,8 @@ DeviceAccessSource.current() 应只读内存快照；真实 refresh 改为异步
 | DEVICE-01（后台线程） | 设备登记、配对、独立凭证、撤销/停用、准入、持久化审计 | 后台 Admin/API/SQLite 基建已初始化，用户确认 Windows 服务运行；[DEVICE-01A #2](https://github.com/sanchuang-dev/jianqu-admin/issues/2) 为已存在的后台登记/API 工作项；具体接口仍以共同评审契约为准 |
 | [ENV-03A #52](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/52) | 已确认 R2；HTTPS、配对、安全凭证、未知结果恢复 | 已通过 PR #53 合入 dev；HTTPS transport、配对 UI、Keystore 和异常恢复；201 仅保存凭证，准入交由 03B |
 | [ENV-03B #54](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/54) | 依赖已合入的 03A PR #53；真实准入与撤销、生命周期 | 已实现真实 GET、可信快照、停用与撤销、前台单一刷新及单调到期，补齐内页准入与请求超时；四变体和 Android 隔离验证、实际断网恢复、60/75 秒及横竖屏证据见 #54 与关联 PR。真实 TLS/后端响应和真实授权内页端到端留 03C/后续租赁验收，不得以假租约放行 |
+| [CI-01 #56](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/56) | 三分支 GitHub 构建与地址门禁 | 统一质量检查、分环境候选 APK 与实际构建元数据；不分发 |
+| CI-02 | 稳定签名与分发 | Dev/Test 到 Proto 下载站，Prod 到 GitHub Releases；独立授权 |
 | ENV-03C（双方） | 依赖 A/B、DEVICE-01C 与真实受控 TEST HTTPS | 实际 Android TLS/配对/NOT_RENTED/撤销恢复；记录双方 SHA，不要求虚构 ACTIVE |
 | RENT-01（独立合同） | 依赖真实设备身份与准入；服务端套餐、订单、租约及履约 | TEST 使用服务端模拟渠道完成真实订单/持久化/履约；客户端不决定支付结果或租赁授权 |
 | PAY-01（独立合同） | 依赖租赁订单/履约及商户资质、Native 支付合同 | 微信真实支付仅经维护者授权；独立验收资金、退款及异常恢复 |
@@ -87,3 +89,9 @@ JVM：环境选择白名单、非法持久化值处理（Dev 安全回到初始 
 构建：现有 testDebugUnitTest/lintDebug/assembleDebug 保持历史预览质量；新增 localDevelopment 与 protoTest 对应 unit test/lint/assemble；release 对应 unit test/lint/assemble 验证（未签名产物不是生产交付），正式发布门禁检查地址、签名、包身份、模拟入口/实现不在产物中。CI 只构建/测试不发起真实交易。更新工作流与实际任务名同步，不将原型 Debug 发布混同生产 release。明确构建环境、应用 ID、版本、commit、APK hash。
 模拟器：Dev 默认 Mock，模拟未开通/到期/失败/开通不回归；有配置时切 TEST/PROD，断网、缺认证、关闭旧请求、横竖屏、Home/Back/恢复、杀进程后重启与返回原环境，验证禁止静默降级。无真实后台时用明确标注的可控测试替身测试代次/网络错误，不在真实 Remote 构建冒充成功。安装 Test 和 Prod 候选 APK 后检查固定环境及无开发控制。OEM 真机、稳定签名和正式付款按独立验收。
 当前 ENV-02 本地验证记录在 Windows E:\\Jianqu-Android-Test\\logs\\env02-*.log、env02-*.xml。收口矩阵 env02-close-matrix-20261204.log（200 tasks，61 executed，139 up-to-date；96 项 JVM 测试无失败）；模拟器 env02-close-*.xml、screenshots/env02-close-*.png。四变体质量矩阵与 APK 内容检查已执行，真实后端请求、生产签名、OEM 真机和付款均未验证。后台已启动内部服务，R2 已确认；TEST HTTPS origin、部署隔离与真实设备认证仍待验证，不阻塞 ENV-03A/B 隔离开发，阻塞 ENV-03C 真实联调及商业发布。
+
+### 7.1 GitHub 构建与交付
+
+GitHub Actions 是标准 APK 构建来源，Windows 仅承担设备运行验收。`.github/workflows/android-debug.yml` 复用同一 runner、SDK、Gradle 缓存与 `scripts/ci/android_build.py`；PR 无真实地址、检查四变体并只输出元数据；受信任 dev/test/prod 的 push 或 dispatch 只检查并构建对应 localDevelopment/protoTest/release。其他分支不得通过手工输入伪装交付。仓库 Actions Variables `JIANQU_TEST_API_BASE_URL` 与 `JIANQU_PROD_API_BASE_URL` 为公开 origin，严格校验、不允许保留示例域名或同 origin。Dev 可缺地址，默认 MOCK；Test/Prod 缺目标地址仅构建质量证据，输出 configuration-blocked 元数据，不导出 APK。Test/Prod 仅嵌入各自地址。非法配置直接失败。
+
+候选 artifact 附 build-meta.json（实际 Manifest 包 ID、版本、编译身份/地址、Git SHA、运行号、UTC、APK SHA256、签名校验及证书指纹）和 SHA256SUMS.txt；PR/配置阻塞只留元数据。Test/Prod 检查历史可写租赁 Mock、演示 QR、Android 测试代码不在 APK。CI-01 不签发稳定密钥：Dev/Test 仍为 runner debug 签名候选，Prod 为 unsigned candidate；所有产物 distributionReady=false。CI-02 实现稳定签名后，Dev/Test 各自分发至 https://proto.3cgroup.cn/d/，Prod 仅通过批准的正式发布进入 GitHub Releases；不直接从 PR、feat 或 main 发布。历史 Preview Release 保留，新的环境代码不得使用旧 preview tag 发布路径。未配正式地址、签名及发布授权不交付。
