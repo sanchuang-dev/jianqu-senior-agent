@@ -42,7 +42,7 @@
 ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
 ```
 
-开发中可以先跑最小充分检查，但提交前至少要知道完整基线是否通过。CI 对 PR 与 `dev/test/prod` 运行同一层级的 JVM unit test、lint 与 Debug APK 构建。
+开发中可以先跑最小充分检查，但提交前至少要知道完整基线是否通过。CI 对 PR 与 `dev/test/prod` 运行 JVM unit test、lint 与 Debug APK 构建。ENV-01 新增 localDevelopment、protoTest、release 对应质量门禁，详见 [环境设计](runtime-environments.md)。release 未签名且未完成后端接入，不是商用 APK。
 
 安装：
 
