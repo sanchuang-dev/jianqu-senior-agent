@@ -18,9 +18,13 @@ internal interface IdentityPersistence {
     fun writePending(id: String?): Boolean
     fun writeCredential(credential: DeviceCredential): Boolean
     fun discardUnusableCredential(): Boolean
+    fun rejection(): AdmissionRejection?
+    fun recoveryAllowed(): Boolean
+    fun rejectCredential(credential: DeviceCredential, reason: AdmissionRejection): Boolean
+    fun confirmRecovery(): Boolean
 }
 
-internal enum class PairingState { UNREGISTERED, SUBMITTING, UNCERTAIN, CREDENTIAL_PRESENT, STORAGE_ERROR }
+internal enum class PairingState { UNREGISTERED, SUBMITTING, UNCERTAIN, CREDENTIAL_PRESENT, AUTH_REQUIRED, DEVICE_DISABLED, STORAGE_ERROR }
 
 /** Process-owned, main-thread state machine; an operation is never replayed after restart. */
 internal class PairingJournal(private val store: IdentityPersistence) {
@@ -45,7 +49,13 @@ internal class PairingJournal(private val store: IdentityPersistence) {
                     PairingState.STORAGE_ERROR
                 } else PairingState.UNCERTAIN
             }
-            CredentialRead.Missing -> if (store.pending() != null) PairingState.UNCERTAIN else PairingState.UNREGISTERED
+            CredentialRead.Missing -> when {
+                store.pending() != null -> PairingState.UNCERTAIN
+                store.recoveryAllowed() -> PairingState.UNREGISTERED
+                store.rejection() == AdmissionRejection.DISABLED -> PairingState.DEVICE_DISABLED
+                store.rejection() != null -> PairingState.AUTH_REQUIRED
+                else -> PairingState.UNREGISTERED
+            }
         }
     }
 
@@ -93,16 +103,34 @@ internal class PairingJournal(private val store: IdentityPersistence) {
 
     /** UI may invoke only after an explicit operator reset/new-code confirmation. */
     fun operatorResetConfirmed(): Boolean {
-        if (state() != PairingState.UNCERTAIN) return false
-        if (!store.writePending(null)) { storageFailed = true; return false }
+        if (state() !in setOf(PairingState.UNCERTAIN, PairingState.AUTH_REQUIRED, PairingState.DEVICE_DISABLED)) return false
+        if (!store.confirmRecovery()) { storageFailed = true; return false }
         return true
     }
+
+    fun credential(): DeviceCredential? =
+        if (state() == PairingState.CREDENTIAL_PRESENT)
+            (store.credential() as? CredentialRead.Present)?.credential else null
+
+    fun matchesCredential(credential: DeviceCredential): Boolean {
+        val saved = credential() ?: return false
+        return saved.binding == credential.binding && saved.deviceId == credential.deviceId && saved.token == credential.token
+    }
+
+    fun reject(credential: DeviceCredential, reason: AdmissionRejection): Boolean {
+        if (!matchesCredential(credential)) return false
+        if (!store.rejectCredential(credential, reason)) { storageFailed = true; return false }
+        return true
+    }
+
+    fun disabledFact() = store.rejection() == AdmissionRejection.DISABLED
 
     /** Called only after the saved credential is independently verified by admission (03B). */
     fun clearMarkerAfterCredentialVerification(credential: DeviceCredential): Boolean {
         if (storageFailed || active != null || credential.binding != store.binding) return false
         val saved = (store.credential() as? CredentialRead.Present)?.credential ?: return false
         if (saved.deviceId != credential.deviceId || saved.token != credential.token) return false
+        if (store.pending() == null) return true
         if (!store.writePending(null)) { storageFailed = true; return false }
         return true
     }

@@ -46,6 +46,23 @@ internal class KeystoreDeviceIdentity(context: Context, override val binding: De
         } catch (_: Exception) { false }
     }
 
+    override fun rejection(): AdmissionRejection? = prefs.getString("rejection", null)?.let {
+        AdmissionRejection.entries.firstOrNull { reason -> reason.name == it } ?: AdmissionRejection.INVALID_CREDENTIAL
+    }
+    override fun recoveryAllowed() = prefs.getBoolean("recovery_allowed", false)
+    override fun confirmRecovery(): Boolean = prefs.edit()
+        .remove("pending").putBoolean("recovery_allowed", true).commit()
+
+    override fun rejectCredential(credential: DeviceCredential, reason: AdmissionRejection): Boolean {
+        val current = (credential() as? CredentialRead.Present)?.credential ?: return false
+        if (current.binding != credential.binding || current.deviceId != credential.deviceId ||
+            current.token != credential.token) return false
+        // One durable transaction: no window where a cleared credential permits automatic enrollment.
+        return prefs.edit().remove("credential").remove("iv").remove("pending")
+            .putString("rejection", reason.name).putString("rejected_device_id", credential.deviceId.toString())
+            .remove("recovery_allowed").commit()
+    }
+
     override fun credential(): CredentialRead {
         if (!prefs.contains("credential") && !prefs.contains("iv")) return CredentialRead.Missing
         return try {
@@ -93,6 +110,7 @@ internal class KeystoreDeviceIdentity(context: Context, override val binding: De
             prefs.edit()
                 .putString("credential", Base64.getEncoder().encodeToString(encrypted))
                 .putString("iv", Base64.getEncoder().encodeToString(cipher.iv))
+                .remove("rejection").remove("rejected_device_id").remove("recovery_allowed")
                 .commit()
         } catch (_: Exception) { false }
     }

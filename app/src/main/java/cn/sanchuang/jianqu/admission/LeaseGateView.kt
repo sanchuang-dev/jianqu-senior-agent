@@ -82,9 +82,9 @@ internal class LeaseGateView(private val activity: Activity) {
         intro(if (!wide) headline.replace("\n", "") else headline, if (wide) JianquTypography.displayLargeSp else JianquTypography.displayCompactSp,
             top = if (wide) 28 else 16, display = true)
         intro(if (pairing != null) "由设备提供方完成注册，租赁资格需另行验证。" else when (state) {
-            DeviceAccess.NOT_RENTED -> "开通本机租赁，即可使用见趣桌面。"
+            DeviceAccess.NOT_RENTED -> if (developer) "开通本机租赁，即可使用见趣桌面。" else "本机尚未租赁，请联系设备提供方。"
             DeviceAccess.EXPIRED -> "设备租赁已到期，续租后即可恢复使用。"
-            DeviceAccess.OFFLINE_BLOCKED -> "请检查网络后重新验证。"
+            DeviceAccess.OFFLINE_BLOCKED -> "暂不能进入桌面，请根据下方提示操作。"
             else -> "请稍后重新检查设备状态。"
         }, JianquTypography.bodySp, ui.muted, 12)
         environmentLabel?.let { intro(it, JianquTypography.captionLargeSp, ui.muted, 16) }
@@ -201,6 +201,8 @@ internal class LeaseGateView(private val activity: Activity) {
             PairingState.SUBMITTING -> "正在提交配对"
             PairingState.UNCERTAIN -> "配对结果待确认"
             PairingState.CREDENTIAL_PRESENT -> "设备凭证已保存"
+            PairingState.AUTH_REQUIRED -> "设备凭证已失效"
+            PairingState.DEVICE_DISABLED -> "设备已停用"
             PairingState.STORAGE_ERROR -> "设备凭证存储异常"
         }
         copy(card, title, JianquTypography.sectionSp, display = true)
@@ -209,16 +211,19 @@ internal class LeaseGateView(private val activity: Activity) {
             PairingState.SUBMITTING -> "请等待结果，提交期间不能切换环境。"
             PairingState.UNCERTAIN -> "不要重复提交旧码。请联系运营核实设备状态，完成重置并获取新码。"
             PairingState.CREDENTIAL_PRESENT -> "本机已保存设备凭证，尚未完成真实租赁准入检查，暂不能进入桌面。"
+            PairingState.AUTH_REQUIRED -> "请联系运营人员，核实并获取新的配对码。"
+            PairingState.DEVICE_DISABLED -> "请联系运营人员重新启用设备并签发新码。"
             PairingState.STORAGE_ERROR -> "无法确认安全存储结果。请联系设备提供方，不要重复配对。"
         }
         copy(card, explanation, JianquTypography.bodySp, ui.muted, 12)
+        if (pairing.disabledFact && pairing.state != PairingState.DEVICE_DISABLED) copy(card, "此前停用事实保留，直到安全保存新的设备凭证。", JianquTypography.bodyCompactSp, ui.muted, 12)
         pairing.hint?.let { copy(card, it, JianquTypography.bodyCompactSp, ui.danger, 12) }
         if (pairing.limited) copy(card, "请等待后台允许再次尝试。", JianquTypography.bodyCompactSp, ui.muted, 12)
         else when (pairing.state) {
             PairingState.UNREGISTERED -> action(card, "输入配对码", true, 20) { pairingDialog(submit) }
-            PairingState.UNCERTAIN -> action(card, "已联系运营，重新配对", true, 20) {
+            PairingState.UNCERTAIN, PairingState.AUTH_REQUIRED, PairingState.DEVICE_DISABLED -> action(card, "已联系运营，重新配对", true, 20) {
                 AlertDialog.Builder(activity).setTitle("确认运营已重置")
-                    .setMessage("请先确认运营人员已核实本机、撤销旧凭证并提供新配对码。未确认前不要重新提交。")
+                    .setMessage("请先确认运营人员已核实本机、撤销旧凭证（停用时须重新启用），并提供新配对码。未确认前不要重新提交。")
                     .setNegativeButton("取消", null).setPositiveButton("确认已重置") { _, _ -> reset() }.show()
             }
             else -> Unit

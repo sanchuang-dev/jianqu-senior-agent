@@ -62,8 +62,8 @@ DeviceAccessSource.current() 应只读内存快照；真实 refresh 改为异步
 | [ENV-01 #49](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/49) | 构建身份、固定环境、地址白名单与拒绝准入 | 已经 #48 集成 dev；本地四变体验证及 Test 拒绝准入有证据，Issue 验收/关闭按组织规则独立决定 |
 | [ENV-02 #50](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/50) | Dev 切换、会话代次、Mock 源集与数据边界；不依赖后台接口 | 已通过 [PR #51](https://github.com/sanchuang-dev/jianqu-senior-agent/pull/51) 合入 dev 8825e5a；四变体 test/lint/assemble 通过（各 24 项，共 96 项）；三环境切换、重启、缺地址、待付款拒绝及 Mock 恢复通过；固定 Test/Prod APK 未含可写准入 Mock、DemoRentalPrefs、演示二维码。已补 HTTPS origin 约束与独立求助指引，完成 Preview/Dev/Test 关键 UI 回归；最终带地址切换补测通过；提交及验收以关联 PR/Issue 为准 |
 | DEVICE-01（后台线程） | 设备登记、配对、独立凭证、撤销/停用、准入、持久化审计 | 后台 Admin/API/SQLite 基建已初始化，用户确认 Windows 服务运行；[DEVICE-01A #2](https://github.com/sanchuang-dev/jianqu-admin/issues/2) 为已存在的后台登记/API 工作项；具体接口仍以共同评审契约为准 |
-| [ENV-03A #52](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/52) | 已确认 R2；HTTPS、配对、安全凭证、未知结果恢复 | 本地实现 HTTPS transport、配对 UI、Keystore 和异常恢复；201 仅保存凭证，准入仍关闭；隔离验证及集成状态见 #52 与关联 PR |
-| ENV-03B | 依赖 03A；真实准入与撤销、生命周期 | 可信快照、凭证代次、单调时间和前台轮询；不得以假租约放行 |
+| [ENV-03A #52](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/52) | 已确认 R2；HTTPS、配对、安全凭证、未知结果恢复 | 已通过 PR #53 合入 dev；HTTPS transport、配对 UI、Keystore 和异常恢复；201 仅保存凭证，准入交由 03B |
+| [ENV-03B #54](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/54) | 依赖已合入的 03A PR #53；真实准入与撤销、生命周期 | 已实现真实 GET、可信快照、停用与撤销、前台单一刷新及单调到期，补齐内页准入与请求超时；四变体和 Android 隔离验证、实际断网恢复、60/75 秒及横竖屏证据见 #54 与关联 PR。真实 TLS/后端响应和真实授权内页端到端留 03C/后续租赁验收，不得以假租约放行 |
 | ENV-03C（双方） | 依赖 A/B、DEVICE-01C 与真实受控 TEST HTTPS | 实际 Android TLS/配对/NOT_RENTED/撤销恢复；记录双方 SHA，不要求虚构 ACTIVE |
 | RENT-01（独立合同） | 依赖真实设备身份与准入；服务端套餐、订单、租约及履约 | TEST 使用服务端模拟渠道完成真实订单/持久化/履约；客户端不决定支付结果或租赁授权 |
 | PAY-01（独立合同） | 依赖租赁订单/履约及商户资质、Native 支付合同 | 微信真实支付仅经维护者授权；独立验收资金、退款及异常恢复 |

@@ -23,17 +23,22 @@ internal class EnvironmentSession private constructor(context: Context) {
     private var invalidSelection = selection.invalidSavedSelection
     var services = DeviceAccessEnvironment.open(app, environment)
         private set
-    private var checking = environment == RuntimeEnvironment.TEST || environment == RuntimeEnvironment.PROD
 
-    private class Refresh(
-        val generation: Long,
-        val environment: RuntimeEnvironment?,
-        val source: DeviceAccessSource,
-        val callbacks: MutableList<() -> Unit>
-    )
-    private var inFlight: Refresh? = null
+    private var visibilityEpoch = 0L
 
-    fun current(): DeviceAccess = if (checking) DeviceAccess.CHECKING else services.current()
+    fun current(): DeviceAccess = services.current()
+
+    fun foreground(changed: () -> Unit) {
+        val source = services
+        val epoch = generation
+        val visible = ++visibilityEpoch
+        source.foreground { if (services === source && generation == epoch && visibilityEpoch == visible) changed() }
+    }
+
+    fun background() {
+        visibilityEpoch++
+        services.background()
+    }
 
     fun takeSelectionWarning(): Boolean = invalidSelection.also {
         if (it) {
@@ -48,38 +53,22 @@ internal class EnvironmentSession private constructor(context: Context) {
         if (target == environment) return null
         if (services.pairing()?.submitting == true) return "设备配对正在提交，请等待结果后再切换环境"
         // Drop old observers before closing the previous provider.
-        inFlight?.callbacks?.clear()
-        inFlight = null
+        visibilityEpoch++
         services.close()
         check(selection.switch(target, pending))
         prefs?.edit()?.putString("selection", target.name)?.apply()
         services = DeviceAccessEnvironment.open(app, environment)
-        checking = true
         return null
     }
 
-    /** Single-flight; both invocation and delivery are bound to the originating session. */
+    /** Provider owns single-flight. The session only validates the environment and visible owner. */
     fun refreshAsync(delivered: () -> Unit) {
-        inFlight?.let { it.callbacks.add(delivered); return }
-        val request = Refresh(generation, environment, services, mutableListOf(delivered))
-        inFlight = request
-        fun ownsRequest() = inFlight === request &&
-            selection.owns(request.generation, request.environment) && services === request.source
+        val epoch = generation
+        val visible = visibilityEpoch
+        val source = services
+        fun owns() = generation == epoch && services === source && visibilityEpoch == visible
         main.post {
-            if (!ownsRequest()) return@post
-            request.source.requestRefresh {
-                main.post {
-                    if (ownsRequest()) {
-                        inFlight = null
-                        checking = false
-                        val callbacks = request.callbacks.toList()
-                        request.callbacks.clear()
-                        callbacks.forEach {
-                            if (selection.owns(request.generation, request.environment)) it()
-                        }
-                    }
-                }
-            }
+            if (owns()) source.requestRefresh { if (owns()) delivered() }
         }
     }
 

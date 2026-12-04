@@ -19,6 +19,8 @@ class PairingJournalTest {
         var install: String? = null
         var failPending = false
         var failSave = false
+        var rejected: AdmissionRejection? = null
+        var recovery = false
         override fun credential() = record
         override fun pending() = marker
         override fun installationId() = install
@@ -31,9 +33,23 @@ class PairingJournalTest {
         override fun writeCredential(credential: DeviceCredential): Boolean {
             if (failSave || credential.binding != binding) return false
             record = CredentialRead.Present(credential)
+            rejected = null
+            recovery = false
             return true
         }
         override fun discardUnusableCredential(): Boolean { record = CredentialRead.Missing; return true }
+        override fun rejection() = rejected
+        override fun recoveryAllowed() = recovery
+        override fun confirmRecovery(): Boolean {
+            if (failPending) return false
+            marker = null; recovery = true; return true
+        }
+        override fun rejectCredential(credential: DeviceCredential, reason: AdmissionRejection): Boolean {
+            if (failSave) return false
+            val saved = (record as? CredentialRead.Present)?.credential ?: return false
+            if (saved.token != credential.token || saved.deviceId != credential.deviceId || saved.binding != credential.binding) return false
+            record = CredentialRead.Missing; marker = null; rejected = reason; recovery = false; return true
+        }
     }
 
     @Test fun scopeCanonicalizationAndIsolation() {
@@ -121,5 +137,47 @@ class PairingJournalTest {
         assertNotNull(s.marker)
         assertEquals(CredentialRead.Missing, s.record)
         assertNull(j.begin(1))
+    }
+
+    @Test fun disabledPersistsUntilExplicitRecoveryAndNewCredential() {
+        val s = Store(binding())
+        val j = PairingJournal(s)
+        val c = credential(s.binding)
+        assertTrue(j.saved(j.begin(1)!!, 1, c))
+        assertFalse(j.reject(credential(s.binding), AdmissionRejection.DISABLED))
+        assertTrue(j.reject(c, AdmissionRejection.DISABLED))
+        val restored = PairingJournal(s)
+        assertEquals(PairingState.DEVICE_DISABLED, restored.state())
+        assertNull(restored.begin(2))
+        assertTrue(restored.operatorResetConfirmed())
+        assertTrue(restored.disabledFact())
+        val a = restored.begin(2)!!
+        restored.close()
+        val interrupted = PairingJournal(s)
+        assertTrue(interrupted.disabledFact())
+        assertEquals(PairingState.UNCERTAIN, interrupted.state())
+        assertNull(interrupted.begin(3))
+        assertTrue(interrupted.operatorResetConfirmed())
+        val next = credential(s.binding)
+        assertTrue(interrupted.saved(interrupted.begin(3)!!, 3, next))
+        assertFalse(interrupted.disabledFact())
+        assertFalse(interrupted.reject(c, AdmissionRejection.REVOKED))
+        assertTrue(interrupted.matchesCredential(next))
+    }
+
+    @Test fun revocationAndStorageFailureDoNotAuthorizeOrAutoPair() {
+        val s = Store(binding())
+        val j = PairingJournal(s)
+        val c = credential(s.binding)
+        assertTrue(j.saved(j.begin(1)!!, 1, c))
+        s.failSave = true
+        assertFalse(j.reject(c, AdmissionRejection.REVOKED))
+        assertEquals(PairingState.STORAGE_ERROR, j.state())
+        assertNull(j.credential())
+        s.failSave = false
+        val restored = PairingJournal(s)
+        assertTrue(restored.reject(c, AdmissionRejection.REVOKED))
+        assertEquals(PairingState.AUTH_REQUIRED, PairingJournal(s).state())
+        assertNull(PairingJournal(s).begin(2))
     }
 }
