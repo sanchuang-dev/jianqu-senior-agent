@@ -338,7 +338,15 @@ class FamilyCallActivity : Activity() {
             Screen.CONNECTED -> "模拟通话" to "演示家人列表"
             Screen.FINISHED -> "通话结果" to "演示家人列表"
         }
+        val breadcrumb = when (screen) {
+            Screen.CONFIRM -> JianquPageNavigation.path("家人通话", "演示家人列表")
+            Screen.RINGING -> JianquPageNavigation.path("家人通话", "演示家人列表", "确认呼叫")
+            Screen.CONNECTED, Screen.FINISHED ->
+                JianquPageNavigation.path("家人通话", "演示家人列表")
+            else -> null
+        }
         root.addView(JianquPageHeader.create(this, pageTitle,
+            breadcrumb = breadcrumb,
             backDescription = if (screen == Screen.UNBOUND) "返回桌面" else "返回上一级",
             parentTitle = parentTitle,
             status = "原型演示 · 未接通微信或真实家人",

@@ -8,6 +8,7 @@ internal object JianquPageNavigation {
             else -> description
         }
 
-    fun path(parent: String): String =
-        if (parent == "桌面") "桌面" else "桌面 › $parent"
+    fun path(vararg ancestors: String): String =
+        (listOf("桌面") + ancestors.filter { it.isNotBlank() && it != "桌面" })
+            .joinToString(" › ")
 }

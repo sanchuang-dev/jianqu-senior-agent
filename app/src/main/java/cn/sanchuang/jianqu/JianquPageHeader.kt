@@ -68,7 +68,7 @@ internal object JianquPageHeader {
      */
     fun create(context: Context, title: String, backDescription: String = "返回桌面",
                status: String? = null, statusColor: Int? = null,
-               parentTitle: String = "桌面",
+               parentTitle: String = "桌面", breadcrumb: String? = null,
                onBack: () -> Unit): LinearLayout = LinearLayout(context).apply {
         val ui = JianquColors(context)
         fun px(n: Int) = dp(context, n)
@@ -90,11 +90,13 @@ internal object JianquPageHeader {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val hierarchy = breadcrumb ?: JianquPageNavigation.path(parentTitle)
         location.addView(JianquTypography.text(context,
-            JianquPageNavigation.path(parentTitle), JianquTypography.supportingSp,
+            hierarchy, JianquTypography.supportingSp,
             ui.muted, false).apply {
                 maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
+                ellipsize = android.text.TextUtils.TruncateAt.START
+                contentDescription = hierarchy
             })
         location.addView(JianquTypography.text(context, title,
             JianquTypography.navigationTitleSp, ui.ink, true).apply {

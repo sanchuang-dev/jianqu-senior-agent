@@ -216,7 +216,13 @@ class ContentGalleryActivity : Activity() {
             Screen.ALBUM_EMPTY -> "暂无照片"
             else -> title()
         }
+        val breadcrumb = when (screen) {
+            Screen.PREVIEW -> JianquPageNavigation.path(title(), "内容详情")
+            Screen.ALBUM_VIEWER -> JianquPageNavigation.path("家庭相册", "相册列表")
+            else -> null
+        }
         return JianquPageHeader.create(this, page,
+            breadcrumb = breadcrumb,
             backDescription = if (parent == "桌面") "返回桌面" else "返回上一级",
             parentTitle = parent,
             status = if (section == ALBUM)
