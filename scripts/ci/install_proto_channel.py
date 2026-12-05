@@ -74,6 +74,12 @@ def replace_atomic(path, value):
 
 
 def update_portal(page, available):
+    # New Com Design App Hub owns /d/index.html; the channel publisher only owns
+    # /d/jianqu-{dev,test}/. Do not append cards or alter the new product UI.
+    if 'href="./chromium/"' in page and 'href="./jianqu/"' in page:
+        require(page.count('href="./jianqu/"') == 1, "Invalid App Hub link")
+        return page
+    # Compatibility path while the old page remains published.
     require('href="./3c.apk"' in page and 'href="./jianqu.apk"' in page, "Unexpected existing download page")
     require(page.count(BEGIN) == page.count(END) and page.count(BEGIN) <= 1, "Invalid channel markers")
     block = BEGIN + '\n    <article style="margin-top:16px"><h2>闺蜜机 · 开发与联调</h2><p>非生产环境，按渠道独立安装；不作为紧急求助设备。</p>\n'
@@ -94,8 +100,12 @@ def install(portal, stage, channel):
     target = portal / "d"
     require(regular(portal / "index.html") and target.is_dir() and not target.is_symlink(), "Unexpected portal root")
     require(regular(target / "3c.apk") and (target / "3c.apk").stat().st_size == 317264746, "Original Chromium APK differs")
-    require(regular(target / "jianqu.apk") and regular(target / "index.html"), "Existing download page or preview missing")
-    # Cross-channel lock also protects the one shared page. Never touch the legacy APK.
+    require(regular(target / "index.html"), "Missing download index")
+    # The legacy APK is not a prerequisite once the App Hub replaces its card.
+    current_page = (target / "index.html").read_text(encoding="utf-8")
+    if 'href="./jianqu/"' not in current_page:
+        require(regular(target / "jianqu.apk"), "Legacy preview missing")
+    # Cross-channel lock protects the legacy shared page; App Hub is read-only.
     lock = target / ".jianqu-channels.lock"
     fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as lf:
