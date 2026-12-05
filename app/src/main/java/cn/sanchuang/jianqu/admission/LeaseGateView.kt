@@ -12,6 +12,7 @@ import android.widget.EditText
 import cn.sanchuang.jianqu.device.PairingCode
 import cn.sanchuang.jianqu.device.PairingPresentation
 import cn.sanchuang.jianqu.device.PairingState
+import cn.sanchuang.jianqu.environment.RuntimeEnvironment
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -30,6 +31,13 @@ import cn.sanchuang.jianqu.JianquDrawables
 import cn.sanchuang.jianqu.JianquTypography
 import cn.sanchuang.jianqu.JianquDimensions
 import cn.sanchuang.jianqu.LauncherSystemBars
+
+/** The active business environment, not checkout availability, owns the notice. */
+internal fun rentalEnvironmentNotice(environment: RuntimeEnvironment?): String? = when (environment) {
+    RuntimeEnvironment.MOCK -> "本地开发 · 所有订单与授权均为模拟"
+    RuntimeEnvironment.TEST -> "TEST · 订单与租约由服务端记录，模拟支付不产生真实扣款"
+    else -> null
+}
 
 /** Standalone gate. It never grants access or writes a rental entitlement. */
 internal class LeaseGateView(private val activity: Activity) {
@@ -63,7 +71,7 @@ internal class LeaseGateView(private val activity: Activity) {
     private fun action(parent: LinearLayout, title: String, primary: Boolean = false, top: Int = 10, run: () -> Unit) =
         add(parent, button(title, primary, run), top)
 
-    private fun welcome(state: DeviceAccess, pending: Boolean, developer: Boolean, environmentLabel: String?, pairing: PairingPresentation?): LinearLayout {
+    private fun welcome(state: DeviceAccess, pending: Boolean, checkoutAvailable: Boolean, environment: RuntimeEnvironment?, environmentLabel: String?, pairing: PairingPresentation?): LinearLayout {
         val pane = column().apply {
             gravity = if (wide) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
             setPadding(dp(if (wide) 22 else 8), dp(8), dp(if (wide) 24 else 8), dp(8))
@@ -82,17 +90,17 @@ internal class LeaseGateView(private val activity: Activity) {
         intro(if (!wide) headline.replace("\n", "") else headline, if (wide) JianquTypography.displayLargeSp else JianquTypography.displayCompactSp,
             top = if (wide) 28 else 16, display = true)
         intro(if (pairing != null) "由设备提供方完成注册，租赁资格需另行验证。" else when (state) {
-            DeviceAccess.NOT_RENTED -> if (developer) "开通本机租赁，即可使用见趣桌面。" else "本机尚未租赁，请联系设备提供方。"
+            DeviceAccess.NOT_RENTED -> if (checkoutAvailable) "开通本机租赁，即可使用见趣桌面。" else "本机尚未租赁，请联系设备提供方。"
             DeviceAccess.EXPIRED -> "设备租赁已到期，续租后即可恢复使用。"
             DeviceAccess.OFFLINE_BLOCKED -> "暂不能进入桌面，请根据下方提示操作。"
             else -> "请稍后重新检查设备状态。"
         }, JianquTypography.bodySp, ui.muted, 12)
         environmentLabel?.let { intro(it, JianquTypography.captionLargeSp, ui.muted, 16) }
-        if (developer) intro("本地开发 · 所有订单与授权均为模拟", JianquTypography.captionLargeSp, ui.muted, 8)
+        rentalEnvironmentNotice(environment)?.let { intro(it, JianquTypography.captionLargeSp, ui.muted, 8) }
         return pane
     }
 
-    fun render(state: DeviceAccess, developer: View?, checkout: LeaseCheckout?,
+    fun render(state: DeviceAccess, developer: View?, checkout: LeaseCheckout?, environment: RuntimeEnvironment?,
                retry: () -> Unit, network: () -> Unit, changed: () -> Unit, gateMessage: String? = null, environmentLabel: String? = null,
                pairing: PairingPresentation? = null, submitPairing: (String) -> Boolean = { false },
                confirmPairingReset: () -> Unit = {}): View {
@@ -123,7 +131,7 @@ internal class LeaseGateView(private val activity: Activity) {
         }
         val rentalPage = state == DeviceAccess.NOT_RENTED || state == DeviceAccess.EXPIRED
         val pending = rentalPage && checkout?.phase in setOf(CheckoutPhase.PENDING, CheckoutPhase.CONFIRMING, CheckoutPhase.PAID_PENDING, CheckoutPhase.FULFILLED)
-        val intro = welcome(state, pending, checkout != null, environmentLabel, pairing)
+        val intro = welcome(state, pending, checkout != null, environment, environmentLabel, pairing)
         val card = column().apply {
             val padding = dp(if (wide) 18 else 20)
             setPadding(padding, padding, padding, padding)

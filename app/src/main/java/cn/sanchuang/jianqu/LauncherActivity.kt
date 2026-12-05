@@ -217,7 +217,7 @@ class LauncherActivity : Activity() {
         searchUpdate?.let(main::removeCallbacks)
         desktopBars.apply(edgeToEdge = true)
         setContentView(LeaseGateView(this).render(
-            state, access.developerControl(this, ::onDevelopmentChanged), access.checkout(),
+            state, access.developerControl(this, ::onDevelopmentChanged), access.checkout(), environment = session.environment,
             retry = { session.refreshAsync { if (resumed && !isFinishing && !isDestroyed) onDevelopmentChanged() } },
             network = { openAndroidSettings(Settings.ACTION_WIFI_SETTINGS) },
             changed = ::onDevelopmentChanged,
