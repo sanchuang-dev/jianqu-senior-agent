@@ -7,6 +7,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
@@ -26,15 +27,31 @@ internal class DeviceHttpsClient(private val binding: DeviceBinding) {
         .build()
 
     private var client = newClient()
+    private val cleanup = Executors.newSingleThreadExecutor { action ->
+        Thread(action, "jianqu-http-cleanup").apply { isDaemon = true }
+    }
+    private var closed = false
+
+    /** A live TLS socket may write during close. Dispose transports off Android's
+     * main thread even when an Activity closes its provider. */
+    private fun retire(previous: OkHttpClient) {
+        cleanup.execute {
+            try {
+                previous.dispatcher.cancelAll()
+                previous.connectionPool.evictAll()
+            } finally {
+                previous.dispatcher.executorService.shutdown()
+            }
+        }
+    }
 
     /** Discard sockets and worker state tied to the previous Android default network.
      * Canceled enrollment writes remain uncertain; this never replays them. */
     fun networkChanged() {
+        if (closed) return
         val previous = client
         client = newClient()
-        previous.dispatcher.cancelAll()
-        previous.connectionPool.evictAll()
-        previous.dispatcher.executorService.shutdown()
+        retire(previous)
     }
 
     private class OneShotJson(private val bytes: ByteArray) : RequestBody() {
@@ -136,8 +153,9 @@ internal class DeviceHttpsClient(private val binding: DeviceBinding) {
     }
 
     fun close() {
-        client.dispatcher.cancelAll()
-        client.connectionPool.evictAll()
-        client.dispatcher.executorService.shutdown()
+        if (closed) return
+        closed = true
+        retire(client)
+        cleanup.shutdown()
     }
 }
