@@ -88,7 +88,7 @@ internal object RentalWire {
                 if (paymentExpires != expires) return null
                 when (channel) {
                     "simulated_test" -> {
-                        if (!simulated || value["codeUrl"] != JsonNull) return null
+                        if (!simulated || credential.binding.environment != cn.sanchuang.jianqu.environment.RuntimeEnvironment.TEST || value["codeUrl"] != JsonNull) return null
                         RentalPaymentView(intent.toString(), true, state, paymentExpires)
                     }
                     "wechat_native" -> {
