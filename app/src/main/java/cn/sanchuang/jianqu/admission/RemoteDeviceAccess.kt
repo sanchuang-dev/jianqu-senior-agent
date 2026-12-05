@@ -52,6 +52,7 @@ internal class RemoteDeviceAccess(
     private var sequence = 0L
     private var credentialEpoch = 0L
     private var selectedCredential: DeviceCredential? = null
+    private var networkRecoveryPending = false
     private var lastSnapshot: AdmissionResult.Snapshot? = null
     private class Read(val sequence: Long, val epoch: Long, val credential: DeviceCredential,
                        val start: Long, val callbacks: MutableList<() -> Unit>) {
@@ -142,10 +143,12 @@ internal class RemoteDeviceAccess(
         main.removeCallbacks(expiry)
         deadline?.let { main.postDelayed(expiry, (it - now()).coerceAtLeast(0)) }
     }
-    private fun schedulePoll(start: Long) {
+    private fun schedulePoll(start: Long, reconnectRetry: Boolean = false) {
         main.removeCallbacks(poll)
         if (foreground && !closed && selectedCredential != null) {
-            val delay = maxOf(start + AdmissionTrust.REFRESH_AFTER_MS, retryAt) - now()
+            // A transient network handover gets one early retry; normal polling stays at 60s.
+            val next = if (reconnectRetry) now() + 3_000L else start + AdmissionTrust.REFRESH_AFTER_MS
+            val delay = maxOf(next, retryAt) - now()
             main.postDelayed(poll, delay.coerceIn(1, 60_000L))
         }
     }
@@ -159,6 +162,8 @@ internal class RemoteDeviceAccess(
     }
     private fun disconnect() {
         invalidateRead()
+        client.networkChanged()
+        networkRecoveryPending = true
         deny(DeviceAccess.OFFLINE_BLOCKED, "网络已断开，请连接网络后重新验证。")
         publish()
         schedulePoll(now())
@@ -263,6 +268,7 @@ internal class RemoteDeviceAccess(
         read = null
         val listeners = request.callbacks.toList()
         request.callbacks.clear()
+        var reconnectRetry = false
         if (!identity.matches(request.credential)) {
             deny(DeviceAccess.OFFLINE_BLOCKED, "设备凭证已变化，请重新验证。")
         } else if (!online()) {
@@ -278,6 +284,9 @@ internal class RemoteDeviceAccess(
                 credentialEpoch++
             }
             is AdmissionResult.Failed -> {
+                reconnectRetry = networkRecoveryPending &&
+                    (result.reason == AdmissionFailure.TIMEOUT || result.reason == AdmissionFailure.NETWORK)
+                if (reconnectRetry) client.networkChanged()
                 val limitSaved = result.reason != AdmissionFailure.LIMITED || recordLimit(result.retrySeconds)
                 deny(DeviceAccess.OFFLINE_BLOCKED, if (!limitSaved) "无法保存后台等待状态，请联系设备提供方。" else when (result.reason) {
                     AdmissionFailure.INPUT -> "设备请求配置有误，请联系设备提供方。"
@@ -317,7 +326,8 @@ internal class RemoteDeviceAccess(
                 }
             }
         }
-        schedulePoll(request.start)
+        networkRecoveryPending = false
+        schedulePoll(request.start, reconnectRetry)
         publish()
         listeners.forEach { if (foreground && !closed) it() }
     }
