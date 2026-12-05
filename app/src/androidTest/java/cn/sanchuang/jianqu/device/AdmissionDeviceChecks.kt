@@ -253,6 +253,16 @@ internal object AdmissionDeviceChecks {
             } while (!recheck && SystemClock.elapsedRealtime() < recheckEnd)
             main {
                 verify("network restoration automatically rechecks", recheck && !provider!!.current().allowsHome)
+                requests.last().deliver(AdmissionResult.Failed(AdmissionFailure.TIMEOUT))
+            }
+            var countAfterTimeout = 0
+            main {
+                countAfterTimeout = requests.size
+                verify("reconnect timeout never grants", !provider!!.current().allowsHome)
+            }
+            SystemClock.sleep(4_000)
+            main {
+                verify("one early handover retry", requests.size == countAfterTimeout + 1)
                 requests.last().deliver(AdmissionResult.Snapshot(RemoteLeaseState.NOT_RENTED, 1000000, null, 2))
             }
             main { verify("reconnected non-rental still blocked", provider!!.current() == DeviceAccess.NOT_RENTED) }
