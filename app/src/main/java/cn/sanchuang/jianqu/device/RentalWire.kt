@@ -80,12 +80,27 @@ internal object RentalWire {
         val payment = when (val value = get("payment")) {
             null, JsonNull -> null
             is JsonObject -> {
-                if (value.string("channel") != "simulated_test" || value.boolean("simulated") != true) return null
-                if (value["codeUrl"] != JsonNull) return null
+                val channel = value.string("channel") ?: return null
+                val simulated = value.boolean("simulated") ?: return null
                 val intent = parseDeviceUuid(value.string("intentId") ?: return null) ?: return null
                 val state = value.string("state")?.takeIf { it in setOf("pending", "succeeded", "cancelled") } ?: return null
                 val paymentExpires = value.integer("expiresAt") ?: return null
-                RentalPaymentView(intent.toString(), true, state, paymentExpires)
+                if (paymentExpires != expires) return null
+                when (channel) {
+                    "simulated_test" -> {
+                        if (!simulated || credential.binding.environment != cn.sanchuang.jianqu.environment.RuntimeEnvironment.TEST || value["codeUrl"] != JsonNull) return null
+                        RentalPaymentView(intent.toString(), true, state, paymentExpires)
+                    }
+                    "wechat_native" -> {
+                        if (simulated) return null
+                        val provider = value.string("providerState")?.takeIf { it in setOf("prepared", "uncertain", "payable", "closed", "paid") } ?: return null
+                        if ((state == "succeeded") != (provider == "paid") || (state == "cancelled") != (provider == "closed")) return null
+                        val code = if (value["codeUrl"] == JsonNull) null else value.string("codeUrl")?.takeIf { isNativePaymentCode(it) } ?: return null
+                        if (code != null && (provider != "payable" || state != "pending" || orderState != "open" || paymentState != "pending" || fulfillmentState != "pending")) return null
+                        RentalPaymentView(intent.toString(), false, state, paymentExpires, code, provider)
+                    }
+                    else -> return null
+                }
             }
             else -> return null
         }
