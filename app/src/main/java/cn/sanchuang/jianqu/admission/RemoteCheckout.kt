@@ -249,6 +249,12 @@ internal class RemoteCheckout(
         fetchOrder(current.orderId, quiet = false)
     }
 
+    private fun hideNativeCode() {
+        val current = order ?: return
+        val payment = current.payment ?: return
+        if (!payment.simulated && payment.codeUrl != null) order = current.copy(payment = payment.copy(codeUrl = null))
+    }
+
     private fun fetchOrder(orderId: String, quiet: Boolean) {
         if (!usable() || now() < retryAt) { schedulePoll(); return }
         val epoch = ++requestEpoch
@@ -259,6 +265,7 @@ internal class RemoteCheckout(
                 when (result) {
                     is RentalResult.Success -> apply(result.value)
                     is RentalResult.Failure -> {
+                        hideNativeCode()
                         limit(result)
                         if (!quiet || result.reason == RentalFailure.LIMITED) message = failureHint(result.reason)
                         if (order == null) phase = CheckoutPhase.UNAVAILABLE
@@ -275,6 +282,7 @@ internal class RemoteCheckout(
         if (!usable() || now() < retryAt || phase != CheckoutPhase.PENDING) return
         val current = order ?: return
         if (current.orderState != "open" || current.paymentState == "paid") return
+        hideNativeCode()
         phase = CheckoutPhase.CONFIRMING
         message = null
         notifyChanged()
@@ -371,6 +379,7 @@ internal class RemoteCheckout(
 
     override fun background() {
         foreground = false
+        hideNativeCode()
         main.removeCallbacks(poll)
         invalidateRequest()
         changed = null
