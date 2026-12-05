@@ -17,7 +17,9 @@ internal data class RentalPaymentView(
     val intentId: String,
     val simulated: Boolean,
     val state: String,
-    val expiresAt: Long
+    val expiresAt: Long,
+    val codeUrl: String? = null,
+    val providerState: String? = null
 )
 
 internal data class RentalLeaseView(val startsAt: Long, val endsAt: Long)

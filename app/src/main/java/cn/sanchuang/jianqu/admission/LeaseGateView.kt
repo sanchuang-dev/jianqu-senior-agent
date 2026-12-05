@@ -374,18 +374,37 @@ internal class LeaseGateView(private val activity: Activity) {
         add(card, JianquIcons.label(activity, R.drawable.ic_jq_wechat, headline, JianquTypography.headingSmallSp,
             ui.ink, if (simulated) ui.accentStrong else ui.wechatBrand).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL })
         val summary = row()
-        // A real Native code_url may only render in this high-contrast white area.
-        // RENT-01 exposes no real channel, so no decodable or fake QR is drawn.
+        val size = if (wide) 180 else 220
+        // A server-returned Native code is rendered only during a fresh payable
+        // state. Never display a cached code after a failed refresh or expiry.
+        val payment = order.payment
+        val code = payment?.codeUrl?.takeIf {
+            !simulated && payment.providerState == "payable" &&
+                checkout.phase == CheckoutPhase.PENDING && order.orderState == "open" &&
+                order.paymentState == "pending" && payment.expiresAt > System.currentTimeMillis()
+        }
+        val matrix = code?.let { cn.sanchuang.jianqu.device.nativePaymentQr(it, dp(size)) }
         val codeArea = FrameLayout(activity).apply {
             setBackgroundColor(android.graphics.Color.WHITE)
-            contentDescription = if (simulated) "TEST 模拟支付区域，不展示二维码" else "支付二维码区域"
-            val local = column().apply { gravity = Gravity.CENTER; setPadding(dp(10), dp(10), dp(10), dp(10)) }
-            copy(local, if (simulated) "TEST" else "等待支付渠道", JianquTypography.bodyEmphasisSp, android.graphics.Color.BLACK, 0, bold = true).gravity = Gravity.CENTER
-            copy(local, if (simulated) "模拟支付，无二维码" else "真实微信支付渠道尚未接入", JianquTypography.supportingSp, android.graphics.Color.DKGRAY, 4).gravity = Gravity.CENTER
-            copy(local, if (simulated) "不会发起扣款" else "请勿向任何个人转账", JianquTypography.supportingSp, android.graphics.Color.DKGRAY, 4).gravity = Gravity.CENTER
-            addView(local, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+            if (matrix != null) {
+                val pixels = IntArray(matrix.width * matrix.height) { index ->
+                    if (matrix[index % matrix.width, index / matrix.width]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+                }
+                val bitmap = android.graphics.Bitmap.createBitmap(pixels, matrix.width, matrix.height, android.graphics.Bitmap.Config.ARGB_8888)
+                addView(ImageView(activity).apply {
+                    setImageBitmap(bitmap)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    contentDescription = "请使用微信扫描付款二维码"
+                }, FrameLayout.LayoutParams(-1, -1))
+            } else {
+                contentDescription = if (simulated) "TEST 模拟支付区域，不展示二维码" else "当前无可付款二维码"
+                val local = column().apply { gravity = Gravity.CENTER; setPadding(dp(10), dp(10), dp(10), dp(10)) }
+                copy(local, if (simulated) "TEST" else "暂无付款二维码", JianquTypography.bodyEmphasisSp, android.graphics.Color.BLACK, 0, bold = true).gravity = Gravity.CENTER
+                copy(local, if (simulated) "模拟支付，无二维码" else "请刷新订单确认渠道状态", JianquTypography.supportingSp, android.graphics.Color.DKGRAY, 4).gravity = Gravity.CENTER
+                copy(local, if (simulated) "不会发起扣款" else "请勿重复付款或向个人转账", JianquTypography.supportingSp, android.graphics.Color.DKGRAY, 4).gravity = Gravity.CENTER
+                addView(local, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+            }
         }
-        val size = if (wide) 180 else 220
         summary.addView(codeArea, LinearLayout.LayoutParams(dp(size), dp(size)))
         val details = column()
         copy(details, money(order.amountCents), if (wide) JianquTypography.displayLargeSp else 38f, ui.ink, bold = true)
@@ -397,7 +416,7 @@ internal class LeaseGateView(private val activity: Activity) {
             CheckoutPhase.PAID_PENDING -> "已收款，正在开通，请勿再次付款"
             CheckoutPhase.FULFILLED -> "已收款，租赁已开通"
             CheckoutPhase.PAYMENT_EXCEPTION -> "已收款，但开通异常"
-            else -> "等待付款确认"
+            else -> if (simulated) "等待付款确认" else if (matrix != null) "请使用微信扫码付款" else "渠道状态待确认，请勿重复付款"
         }
         copy(details, paymentStatus, JianquTypography.bodyCompactSp,
             if (checkout.phase == CheckoutPhase.PAYMENT_EXCEPTION) ui.danger else if (checkout.phase == CheckoutPhase.FULFILLED) ui.success else ui.accentStrong, 8, bold = true)

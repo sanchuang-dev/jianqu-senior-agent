@@ -81,5 +81,7 @@ dependencies {
     // Explicit one-shot HTTP requests, total call deadline, and strict JSON types.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+    // Pure QR encoder, no scanner, activity, permissions or external service.
+    implementation("com.google.zxing:core:3.5.4")
     testImplementation("junit:junit:4.13.2")
 }
