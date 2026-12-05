@@ -187,18 +187,9 @@ class ContentGalleryActivity : Activity() {
     }
 
     private fun button(title: String, primary: Boolean = false, click: () -> Unit): TextView =
-        text(title, JianquTypography.bodySp, if (primary) ui.onAccent else accent, true).apply {
-            gravity = Gravity.CENTER
-            minHeight = dp(JianquDimensions.minActionHeightDp)
-            setPadding(dp(JianquSpacing.space12Dp), dp(JianquSpacing.space8Dp), dp(JianquSpacing.space12Dp), dp(JianquSpacing.space8Dp))
-            background = JianquDrawables.touch(this@ContentGalleryActivity,
-                if (primary) accent else ui.surface, JianquDimensions.cardRadiusDp,
-                if (primary) null else ui.border)
-            isFocusable = true
-            isClickable = true
-            contentDescription = title
-            setOnClickListener { click() }
-        }
+        JianquPageActions.button(this, title,
+            if (primary) JianquPageActions.Kind.PRIMARY else JianquPageActions.Kind.SECONDARY,
+            onClick = click)
 
     private fun addButton(parent: LinearLayout, title: String, primary: Boolean = false,
                           top: Int = 12, action: () -> Unit) {
@@ -206,14 +197,33 @@ class ContentGalleryActivity : Activity() {
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(top) })
     }
 
-    private fun header(): LinearLayout = JianquPageHeader.create(
-        this, title(),
-        backDescription = if (screen == Screen.LIST || screen == Screen.ALBUM_GATE)
-            "返回桌面" else "返回上一级",
-        status = if (wide()) "本地原型 · 无真实内容服务" else null,
-        statusColor = accent,
-        onBack = ::back
-    )
+    private fun header(): LinearLayout {
+        val parent = when (screen) {
+            Screen.DETAIL, Screen.EMPTY, Screen.OFFLINE, Screen.ALBUM_GALLERY,
+            Screen.ALBUM_DENIED, Screen.ALBUM_EMPTY -> title()
+            Screen.PREVIEW -> "内容详情"
+            Screen.ALBUM_VIEWER -> "相册列表"
+            else -> "桌面"
+        }
+        val page = when (screen) {
+            Screen.DETAIL -> "内容详情"
+            Screen.PREVIEW -> if (section == NEWS) "阅读预览" else "播放预览"
+            Screen.EMPTY -> "暂无内容"
+            Screen.OFFLINE -> "网络不可用"
+            Screen.ALBUM_VIEWER -> "查看照片"
+            Screen.ALBUM_GALLERY -> "相册列表"
+            Screen.ALBUM_DENIED -> "访问未授权"
+            Screen.ALBUM_EMPTY -> "暂无照片"
+            else -> title()
+        }
+        return JianquPageHeader.create(this, page,
+            backDescription = if (parent == "桌面") "返回桌面" else "返回上一级",
+            parentTitle = parent,
+            status = if (section == ALBUM)
+                "原型演示 · 未读取真实家庭照片"
+            else "原型演示 · 无真实版权内容",
+            statusColor = accent, onBack = ::back)
+    }
 
     private fun intro(): LinearLayout = card().apply {
         val iconBg = FrameLayout(this@ContentGalleryActivity).apply {

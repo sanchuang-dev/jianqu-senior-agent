@@ -57,7 +57,9 @@ internal abstract class ServicePreviewActivity : Activity() {
     protected fun shell(title: String, primary: LinearLayout, secondary: LinearLayout, back: () -> Unit = { finish() }) {
         val root = column().apply { setBackgroundColor(ui.background) }
         root.addView(JianquPageHeader.create(this, title,
-            backDescription = "返回", status = "原型演示", onBack = back))
+            backDescription = "返回上一级",
+            parentTitle = if (title == "康复训练") "健康中心" else "桌面",
+            status = "原型演示 · 暂未接入真实服务", onBack = back))
         val content = column().apply {
             orientation = if (wide()) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             setPadding(dp(JianquSpacing.space20Dp), dp(JianquSpacing.space8Dp), dp(JianquSpacing.space20Dp), dp(JianquSpacing.space24Dp))

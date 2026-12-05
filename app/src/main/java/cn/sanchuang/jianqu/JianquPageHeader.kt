@@ -1,19 +1,23 @@
 package cn.sanchuang.jianqu
 
 import android.content.Context
-import android.graphics.Color
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 
-/** Common secondary-page chrome; callers retain all navigation and status semantics. */
+/**
+ * Common second-level page chrome. The parent is a visual breadcrumb, never
+ * a replacement for the caller's actual back/state/privacy semantics.
+ */
 internal object JianquPageHeader {
     private fun dp(context: Context, n: Int) =
         (context.resources.displayMetrics.density * n + .5f).toInt()
 
+    // Retained for modal controls that have only one compact icon slot.
     fun backButton(context: Context, description: String, onBack: () -> Unit): View =
         FrameLayout(context).apply {
             val ui = JianquColors(context)
@@ -29,25 +33,95 @@ internal object JianquPageHeader {
             setOnClickListener { onBack() }
         }
 
+    private fun labeledBack(context: Context, label: String, onBack: () -> Unit) =
+        LinearLayout(context).apply {
+            val ui = JianquColors(context)
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(context, JianquDimensions.largeActionHeightDp)
+            setPadding(dp(context, JianquSpacing.space10Dp),
+                dp(context, JianquSpacing.space8Dp),
+                dp(context, JianquSpacing.space10Dp),
+                dp(context, JianquSpacing.space8Dp))
+            background = JianquDrawables.touch(context, ui.surface,
+                JianquDimensions.tileRadiusDp, ui.border)
+            contentDescription = label
+            isFocusable = true
+            isClickable = true
+            addView(JianquIcons.image(context, R.drawable.ic_jq_glass_back, ui.ink).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(context, JianquDimensions.navigationIconDp),
+                dp(context, JianquDimensions.navigationIconDp)))
+            addView(JianquTypography.text(context, label,
+                JianquTypography.supportingSp, ui.ink, true).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                maxLines = 2
+            }, LinearLayout.LayoutParams(-2, -2).apply {
+                leftMargin = dp(context, JianquSpacing.space4Dp)
+            })
+            setOnClickListener { onBack() }
+        }
+
+    /**
+     * Status is never hidden based on screen width. On narrow screens it flows
+     * below the title instead of competing for horizontal space with navigation.
+     */
     fun create(context: Context, title: String, backDescription: String = "返回桌面",
                status: String? = null, statusColor: Int? = null,
+               parentTitle: String = "桌面",
                onBack: () -> Unit): LinearLayout = LinearLayout(context).apply {
         val ui = JianquColors(context)
         fun px(n: Int) = dp(context, n)
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = px(JianquDimensions.largeActionHeightDp)
-        setPadding(px(JianquSpacing.space8Dp), px(JianquSpacing.space4Dp),
-            px(JianquSpacing.space16Dp), px(JianquSpacing.space4Dp))
-        addView(backButton(context, backDescription, onBack),
-            LinearLayout.LayoutParams(px(JianquDimensions.compactActionHeightDp),
-                px(JianquDimensions.compactActionHeightDp)))
-        addView(JianquTypography.text(context, title, JianquTypography.navigationTitleSp, ui.ink, true),
-            LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = px(JianquSpacing.space4Dp) })
-        if (status != null) addView(JianquTypography.text(context, status,
-            JianquTypography.supportingSp, statusColor ?: ui.muted, false).apply {
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            maxWidth = px((context.resources.configuration.screenWidthDp / 3).coerceAtLeast(100))
-        }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(JianquSpacing.space8Dp) })
+        orientation = LinearLayout.VERTICAL
+        setBackgroundColor(ui.background)
+
+        val main = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = px(72)
+            setPadding(px(JianquSpacing.space12Dp), px(JianquSpacing.space8Dp),
+                px(JianquSpacing.space16Dp), px(JianquSpacing.space8Dp))
+        }
+        main.addView(labeledBack(context,
+            JianquPageNavigation.backLabel(backDescription, parentTitle), onBack),
+            LinearLayout.LayoutParams(-2, -2))
+
+        val location = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        location.addView(JianquTypography.text(context,
+            JianquPageNavigation.path(parentTitle), JianquTypography.supportingSp,
+            ui.muted, false).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+        location.addView(JianquTypography.text(context, title,
+            JianquTypography.navigationTitleSp, ui.ink, true).apply {
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+        main.addView(location, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            leftMargin = px(JianquSpacing.space12Dp)
+        })
+        addView(main, LinearLayout.LayoutParams(-1, -2))
+
+        if (!status.isNullOrBlank()) {
+            val state = JianquTypography.text(context, status,
+                JianquTypography.supportingSp, statusColor ?: ui.muted, true).apply {
+                setPadding(px(JianquSpacing.space12Dp), px(JianquSpacing.space8Dp),
+                    px(JianquSpacing.space12Dp), px(JianquSpacing.space8Dp))
+                background = JianquDrawables.shape(context, ui.surfaceSecondary,
+                    JianquDimensions.tileRadiusDp)
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            addView(state, LinearLayout.LayoutParams(-1, -2).apply {
+                leftMargin = px(JianquSpacing.space16Dp)
+                rightMargin = px(JianquSpacing.space16Dp)
+                bottomMargin = px(JianquSpacing.space8Dp)
+            })
+        }
+        addView(View(context).apply { setBackgroundColor(ui.border) },
+            LinearLayout.LayoutParams(-1, px(1)))
     }
 }

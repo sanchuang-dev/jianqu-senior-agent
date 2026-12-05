@@ -98,21 +98,9 @@ class SosActivity : Activity() {
 
     private fun button(text: String, primary: Boolean = false,
                        onClick: () -> Unit): TextView =
-        label(text, JianquTypography.bodySp, if (primary) ui.onAccent else accent, true).apply {
-            gravity = Gravity.CENTER
-            minHeight = dp(JianquDimensions.minActionHeightDp)
-            setPadding(dp(11), dp(9), dp(11), dp(9))
-            background = JianquDrawables.touch(
-                this@SosActivity,
-                if (primary) accent else ui.surface,
-                JianquDimensions.cardRadiusDp,
-                if (primary) null else ui.border
-            )
-            isClickable = true
-            isFocusable = true
-            contentDescription = text
-            setOnClickListener { onClick() }
-        }
+        JianquPageActions.button(this, text,
+            if (primary) JianquPageActions.Kind.PRIMARY else JianquPageActions.Kind.SECONDARY,
+            onClick = onClick)
 
     private fun action(parent: LinearLayout, text: String, primary: Boolean = false,
                        top: Int = 11, onClick: () -> Unit) {
@@ -183,9 +171,9 @@ class SosActivity : Activity() {
                                firstResult: Step, second: String, secondResult: Step) {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(button(first) { navigate(firstResult) },
-            LinearLayout.LayoutParams(0, dp(JianquDimensions.minActionHeightDp), 1f))
+            LinearLayout.LayoutParams(0, dp(JianquDimensions.largeActionHeightDp), 1f))
         row.addView(button(second) { navigate(secondResult) },
-            LinearLayout.LayoutParams(0, dp(JianquDimensions.minActionHeightDp), 1f).apply {
+            LinearLayout.LayoutParams(0, dp(JianquDimensions.largeActionHeightDp), 1f).apply {
                 leftMargin = dp(9)
             })
         parent.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
@@ -230,7 +218,8 @@ class SosActivity : Activity() {
     }
 
     private fun header() = JianquPageHeader.create(this, "SOS 紧急求助",
-        status = if (wide()) "未接入真实救援 · 仅演示" else null,
+        backDescription = "返回桌面",
+        status = "未接入真实救援 · 仅演示",
         statusColor = danger, onBack = ::leave)
 
     private fun render() {
