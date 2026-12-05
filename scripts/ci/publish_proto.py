@@ -79,7 +79,16 @@ def main():
         check(version_dir + apk.name in (Path(td) / "channel.html").read_text(encoding="utf-8"), "Channel page points elsewhere")
         fetch(BASE, Path(td) / "index.html")
         page = (Path(td) / "index.html").read_text(encoding="utf-8")
-        check('href="./jianqu-' + channel + '/"' in page and 'href="./3c.apk"' in page and 'href="./jianqu.apk"' in page, "Download index verification failed")
+        app_hub = 'href="./chromium/"' in page and 'href="./jianqu/"' in page
+        legacy = ('href="./jianqu-' + channel + '/"' in page
+                  and 'href="./3c.apk"' in page and 'href="./jianqu.apk"' in page)
+        check(app_hub or legacy, "Download index verification failed")
+        if app_hub:
+            fetch(BASE + "jianqu/", Path(td) / "jianqu.html")
+            detail = (Path(td) / "jianqu.html").read_text(encoding="utf-8")
+            check('href="../jianqu-' + channel + '/"' in detail
+                  and 'data-channel="' + channel + '"' in detail,
+                  "App Hub channel link verification failed")
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write("\nVerified Proto download: " + path + "\n\nAPK SHA256: " + m["apk"]["sha256"] + "\n")
         print("Proto HTTPS download and metadata verified: " + path)
