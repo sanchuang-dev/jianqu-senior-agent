@@ -36,13 +36,9 @@ class WeatherActivity : Activity() {
     private fun touch(color: Int, radius: Int) = JianquDrawables.touch(this, color, radius)
     private fun label(value: String, size: Float, color: Int = ink, bold: Boolean = false) =
         JianquTypography.text(this, value, size, color, bold)
-    private fun action(value: String, click: () -> Unit) = label(value, JianquTypography.bodySp, accent, true).apply {
-        gravity = Gravity.CENTER
-        isClickable = true
-        isFocusable = true
-        background = touch(ui.accentSoft, 12)
-        setOnClickListener { click() }
-    }
+    private fun action(value: String, click: () -> Unit) =
+        JianquPageActions.button(this, value,
+            JianquPageActions.Kind.SECONDARY, onClick = click)
 
     private val admission by lazy { cn.sanchuang.jianqu.environment.EnvironmentSession.get(this) }
     private var visible = false
@@ -171,7 +167,7 @@ class WeatherActivity : Activity() {
         ), LinearLayout.LayoutParams(0, dp(53), 1f))
         cityRow.addView(action(if (place == null) "选城市" else "换城市") {
             WeatherCity.showPicker(this) { render() }
-        }, LinearLayout.LayoutParams(dp(102), dp(49)))
+        }, LinearLayout.LayoutParams(dp(112), dp(JianquDimensions.largeActionHeightDp)))
         content.addView(cityRow)
 
         status = label("读取预报中…", JianquTypography.supportingSp, muted).apply {

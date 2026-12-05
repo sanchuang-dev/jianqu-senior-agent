@@ -78,8 +78,18 @@ class FamilyCallActivity : Activity() {
         }
     }
 
-    @Deprecated("Prototype uses a single explicit return-to-HOME action.")
-    override fun onBackPressed() = leave()
+    @Deprecated("Explicit staged return preserves the demo caller's navigation hierarchy.")
+    override fun onBackPressed() = back()
+
+    private fun back() {
+        when (screen) {
+            Screen.UNBOUND -> leave()
+            Screen.CONTACTS -> navigate(Screen.UNBOUND, null)
+            Screen.CONFIRM -> navigate(Screen.CONTACTS, null)
+            Screen.RINGING -> navigate(Screen.CONFIRM)
+            Screen.CONNECTED, Screen.FINISHED -> navigate(Screen.CONTACTS, null)
+        }
+    }
 
     private fun clear() {
         screen = Screen.UNBOUND
@@ -120,21 +130,12 @@ class FamilyCallActivity : Activity() {
 
     private fun button(label: String, primary: Boolean = false, negative: Boolean = false,
                        onClick: () -> Unit): TextView =
-        text(label, JianquTypography.bodySp, if (negative) ui.onDanger else if (primary) ui.onAccent else accent, true).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(JianquSpacing.space12Dp), dp(JianquSpacing.space10Dp), dp(JianquSpacing.space12Dp), dp(JianquSpacing.space10Dp))
-            minHeight = dp(JianquDimensions.minActionHeightDp)
-            background = ripple(
-                when {
-                    negative -> danger
-                    primary -> accent
-                    else -> surface
-                }, !primary && !negative
-            )
-            isFocusable = true
-            isClickable = true
-            setOnClickListener { onClick() }
-        }
+        JianquPageActions.button(this, label,
+            when {
+                negative -> JianquPageActions.Kind.DANGER
+                primary -> JianquPageActions.Kind.PRIMARY
+                else -> JianquPageActions.Kind.SECONDARY
+            }, onClick = onClick)
 
     private fun addButton(parent: LinearLayout, label: String, primary: Boolean = false,
                           negative: Boolean = false, space: Int = 10, onClick: () -> Unit) {
@@ -253,11 +254,11 @@ class FamilyCallActivity : Activity() {
                 row.addView(button(option.first, onClick = {
                     if (option.second == null) navigate(Screen.CONNECTED)
                     else navigate(Screen.FINISHED, ended = option.second)
-                }), LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+                }), LinearLayout.LayoutParams(0, dp(JianquDimensions.largeActionHeightDp), 1f).apply {
                     if (i > 0) leftMargin = dp(JianquSpacing.space8Dp)
                 })
             }
-            panel.addView(row, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(9) })
+            panel.addView(row, LinearLayout.LayoutParams(-1, dp(JianquDimensions.largeActionHeightDp)).apply { topMargin = dp(9) })
         }
         addButton(panel, "取消模拟呼叫", space = 18) {
             navigate(Screen.FINISHED, ended = EndReason.CANCELED)
@@ -329,9 +330,27 @@ class FamilyCallActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
         }
-        root.addView(JianquPageHeader.create(this, "家人通话",
-            status = if (isWide) "原型演示 · 未接通微信" else null,
-            statusColor = accent, onBack = ::leave), LinearLayout.LayoutParams(-1, -2))
+        val (pageTitle, parentTitle) = when (screen) {
+            Screen.UNBOUND -> "家人通话" to "桌面"
+            Screen.CONTACTS -> "演示家人列表" to "家人通话"
+            Screen.CONFIRM -> "确认呼叫" to "演示家人列表"
+            Screen.RINGING -> "呼叫演示" to "确认呼叫"
+            Screen.CONNECTED -> "模拟通话" to "演示家人列表"
+            Screen.FINISHED -> "通话结果" to "演示家人列表"
+        }
+        val breadcrumb = when (screen) {
+            Screen.CONFIRM -> JianquPageNavigation.path("家人通话", "演示家人列表")
+            Screen.RINGING -> JianquPageNavigation.path("家人通话", "演示家人列表", "确认呼叫")
+            Screen.CONNECTED, Screen.FINISHED ->
+                JianquPageNavigation.path("家人通话", "演示家人列表")
+            else -> null
+        }
+        root.addView(JianquPageHeader.create(this, pageTitle,
+            breadcrumb = breadcrumb,
+            backDescription = if (screen == Screen.UNBOUND) "返回桌面" else "返回上一级",
+            parentTitle = parentTitle,
+            status = "原型演示 · 未接通微信或真实家人",
+            statusColor = accent, onBack = ::back), LinearLayout.LayoutParams(-1, -2))
 
         val scroll = ScrollView(this).apply {
             isFillViewport = true

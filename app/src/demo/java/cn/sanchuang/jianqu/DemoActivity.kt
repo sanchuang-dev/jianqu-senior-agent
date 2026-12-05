@@ -155,17 +155,12 @@ class DemoActivity : Activity() {
     }
 
     private fun button(parent: LinearLayout, title: String, primary: Boolean = false, run: () -> Unit) {
-        val view = JianquTypography.text(this, title, JianquTypography.bodyLargeSp, if (primary) ui.onAccent else ink, true).apply {
-            includeFontPadding = true
-            gravity = Gravity.CENTER
-            minHeight = dp(JianquDimensions.largeActionHeightDp)
-            setPadding(dp(JianquSpacing.space12Dp), dp(JianquSpacing.space12Dp), dp(JianquSpacing.space12Dp), dp(JianquSpacing.space12Dp))
-            background = pressable(if (primary) accent else ui.surface, !primary)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { run() }
-        }
-        parent.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(JianquSpacing.space12Dp) })
+        val view = JianquPageActions.button(this, title,
+            if (primary) JianquPageActions.Kind.PRIMARY else JianquPageActions.Kind.SECONDARY,
+            textSizeSp = JianquTypography.bodyLargeSp, onClick = run)
+        parent.addView(view, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(JianquSpacing.space12Dp)
+        })
     }
 
     private fun navigate(to: Page) {
@@ -209,7 +204,8 @@ class DemoActivity : Activity() {
         root.addView(JianquPageHeader.create(this,
             if (page == Page.HOME) "设备租赁" else "扫码付款",
             backDescription = if (page == Page.PAY) "返回设备租赁" else "返回桌面",
-            status = "原型演示") { onBackPressed() })
+            parentTitle = if (page == Page.PAY) "设备租赁" else "桌面",
+            status = "原型演示 · 非真实付款") { onBackPressed() })
 
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val body = LinearLayout(this).apply {
@@ -458,7 +454,8 @@ class DemoActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
         }
-        root.addView(JianquPageHeader.create(this, "小暖") {
+        root.addView(JianquPageHeader.create(this, "小暖",
+            status = "本地模拟 · 未连接真实 AI 模型") {
             conversation.clear()
             finish()
         }, LinearLayout.LayoutParams(-1, -2))
