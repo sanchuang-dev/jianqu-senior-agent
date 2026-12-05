@@ -123,44 +123,76 @@ private class LocalDeviceAccess(context: Context) : DeviceAccessSource {
 
 /** Fake order service, restricted to the localDevelopment source set. */
 private class LocalCheckout(private val confirmed: () -> Unit) : LeaseCheckout {
-    override var term = LeaseTerm.MONTH
-        private set
+    private val plan = RentalPlanView("local-test-month", "LOCAL-TEST", "本地模拟月租", 1, 18000, true)
+    private var changed: (() -> Unit)? = null
+    private var closed = false
+    private var startedAt = 0L
     override var phase = CheckoutPhase.IDLE
         private set
+    override var plans: List<RentalPlanView> = listOf(plan)
+        private set
+    override var selectedPlan: RentalPlanView? = plan
+        private set
+    override var order: RentalOrderView? = null
+        private set
+    override var message: String? = null
+        private set
 
-    private var closed = false
     fun close() { closed = true; reset() }
-
     fun reset() {
-        term = LeaseTerm.MONTH
         phase = CheckoutPhase.IDLE
+        order = null
+        startedAt = 0
+        message = null
     }
-    override fun choose(term: LeaseTerm) {
-        if (!closed && phase != CheckoutPhase.PENDING && phase != CheckoutPhase.CONFIRMED) this.term = term
+    override fun load(changed: () -> Unit) {
+        this.changed = changed
+        if (!closed && phase == CheckoutPhase.IDLE) phase = CheckoutPhase.READY
     }
-    override fun start() { if (!closed) phase = phase.transition(CheckoutEvent.START) }
-    override fun cancel() { if (!closed) phase = phase.transition(CheckoutEvent.CANCEL) }
-    override fun recheck() { if (!closed) phase = phase.transition(CheckoutEvent.RECHECK) }
-
-    override fun developmentActions(activity: Activity, changed: () -> Unit): View? {
-        if (closed || phase != CheckoutPhase.PENDING) return null
-        val ui = JianquColors(activity)
-        return JianquTypography.text(activity, "模拟付款结果", JianquTypography.bodySp, ui.accentStrong, true).apply {
-            gravity = Gravity.CENTER
-            minHeight = (JianquDimensions.largeActionHeightDp * resources.displayMetrics.density + .5f).toInt()
-            background = JianquDrawables.touch(activity, ui.accentSoft, stroke = ui.accentSoftBorder)
-            setOnClickListener {
-                AlertDialog.Builder(activity)
-                    .setTitle("开发测试 · 不产生真实付款")
-                    .setItems(arrayOf("模拟服务端确认成功", "模拟付款失败", "模拟订单超时")) { _, index ->
-                        val event = listOf(CheckoutEvent.CONFIRM, CheckoutEvent.FAIL, CheckoutEvent.TIMEOUT)[index]
-                        if (closed) return@setItems
-                        phase = phase.transition(event)
-                        if (phase == CheckoutPhase.CONFIRMED) confirmed()
-                        changed()
-                    }.setNegativeButton("取消", null).show()
-            }
-            isFocusable = true
-        }
+    override fun choose(planId: String) {
+        if (!closed && phase == CheckoutPhase.READY) selectedPlan = plans.firstOrNull { it.planId == planId } ?: selectedPlan
+    }
+    override fun start() {
+        if (closed || phase != CheckoutPhase.READY && phase != CheckoutPhase.FAILED && phase != CheckoutPhase.TIMED_OUT && phase != CheckoutPhase.CANCELLED && phase != CheckoutPhase.CLOSED) return
+        val now = System.currentTimeMillis()
+        startedAt = now
+        order = RentalOrderView(
+            orderId = "00000000-0000-4000-8000-000000000101",
+            orderState = "open", paymentState = "pending", fulfillmentState = "pending",
+            planName = plan.name, termMonths = plan.termMonths, amountCents = plan.amountCents,
+            expiresAt = now + 15 * 60_000L, deviceAssetCode = "JQ-DEV-LOCAL",
+            deviceDisplayName = "本地模拟设备",
+            payment = RentalPaymentView("00000000-0000-4000-8000-000000000102", true, "pending", now + 15 * 60_000L),
+            lease = null
+        )
+        phase = CheckoutPhase.PENDING
+        message = null
+        changed?.invoke()
+    }
+    override fun refresh() {
+        if (!closed) changed?.invoke()
+    }
+    override fun cancel() {
+        if (closed) return
+        val current = order ?: return
+        if (current.orderState != "open" || current.paymentState == "paid") return
+        order = current.copy(orderState = "cancelled", payment = current.payment?.copy(state = "cancelled"))
+        phase = CheckoutPhase.CANCELLED
+        changed?.invoke()
+    }
+    override fun simulate(): Boolean {
+        if (closed || phase != CheckoutPhase.PENDING) return false
+        val current = order ?: return false
+        val now = System.currentTimeMillis()
+        order = current.copy(
+            orderState = "closed", paymentState = "paid", fulfillmentState = "fulfilled",
+            payment = current.payment?.copy(state = "succeeded"),
+            lease = RentalLeaseView(startedAt, startedAt + 30 * 24 * 60 * 60 * 1000L)
+        )
+        phase = CheckoutPhase.FULFILLED
+        message = null
+        changed?.invoke()
+        confirmed()
+        return true
     }
 }
