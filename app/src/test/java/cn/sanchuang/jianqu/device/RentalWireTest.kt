@@ -37,6 +37,27 @@ class RentalWireTest {
         assertEquals(RentalFailure.RESPONSE, (result as RentalResult.Failure).reason)
     }
 
+    private fun nativeBody(codeUrl: String? = "weixin://wxpay/bizpayurl?pr=fixture",
+                           provider: String = "payable", simulated: Boolean = false): String =
+        orderBody(codeUrl = codeUrl)
+            .replace("\"channel\":\"simulated_test\",\"simulated\":true", "\"channel\":\"wechat_native\",\"simulated\":$simulated,\"providerState\":\"$provider\"")
+
+    @Test fun nativeCodeRequiresPayableUnpaidOrder() {
+        val result = RentalWire.order(credential, 201, requestId, true, true, null, nativeBody())
+        assertTrue(result is RentalResult.Success)
+        val payment = (result as RentalResult.Success).value.payment!!
+        assertEquals(false, payment.simulated)
+        assertEquals("weixin://wxpay/bizpayurl?pr=fixture", payment.codeUrl)
+        assertEquals("payable", payment.providerState)
+        assertTrue(RentalWire.order(credential, 200, requestId, true, true, null, nativeBody(null, "uncertain")) is RentalResult.Success)
+        for (body in listOf(nativeBody(provider = "uncertain"), nativeBody(simulated = true),
+            nativeBody("https://example.com/fake"), nativeBody("weixin://wxpay/bizpayurl?pr=x y"),
+            nativeBody().replace("\"paymentState\":\"pending\"", "\"paymentState\":\"paid\""),
+            nativeBody().replace("\"orderState\":\"open\"", "\"orderState\":\"closed\""))) {
+            assertTrue(RentalWire.order(credential, 200, requestId, true, true, null, body) is RentalResult.Failure)
+        }
+    }
+
     @Test fun rejectsAnotherDevicesOrderAndMissingNoStore() {
         val other = DeviceCredential.parse(binding, "00000000-0000-4000-8000-000000000099", "B".repeat(43))!!
         assertTrue(RentalWire.order(other, 201, requestId, true, true, null, orderBody()) is RentalResult.Failure)
