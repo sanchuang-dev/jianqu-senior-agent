@@ -50,6 +50,19 @@ class ProtoInstallTest(unittest.TestCase):
         self.assertEqual((self.d / "jianqu.apk").read_bytes(), b"old preview")
         self.assertEqual((self.d / "3c.apk").stat().st_size, 317264746)
 
+    def test_new_app_hub_keeps_root_immutable_and_needs_no_legacy_apk(self):
+        (self.d / "jianqu.apk").unlink()
+        hub = '<main><a href="./chromium/">Chromium</a><a href="./jianqu/">Jianqu</a></main>'
+        (self.d / "index.html").write_text(hub, encoding="utf-8")
+        for channel in ("dev", "test"):
+            self.candidate(channel)
+            install(self.portal, self.stage, channel)
+            self.assertEqual((self.d / "index.html").read_text(encoding="utf-8"), hub)
+            self.assertTrue((self.d / ("jianqu-" + channel) / "index.html").is_file())
+        self.assertTrue((self.d / "3c.apk").is_file())
+        self.assertFalse((self.d / "jianqu.apk").exists())
+        self.assertNotIn("jianqu-channels:start", hub)
+
     def test_stale_conflict_and_corruption(self):
         self.candidate()
         install(self.portal, self.stage, "dev")
