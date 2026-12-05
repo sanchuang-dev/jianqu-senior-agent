@@ -12,7 +12,7 @@ import javax.net.ssl.SSLException
 
 /** No default credential interceptor, cookie jar, redirect, or retry. Only the fixed device route. */
 internal class DeviceHttpsClient(private val binding: DeviceBinding) {
-    private val client = OkHttpClient.Builder()
+    private fun newClient() = OkHttpClient.Builder()
         .callTimeout(15, TimeUnit.SECONDS)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
@@ -24,6 +24,18 @@ internal class DeviceHttpsClient(private val binding: DeviceBinding) {
         .proxyAuthenticator(Authenticator.NONE)
         .cookieJar(CookieJar.NO_COOKIES)
         .build()
+
+    private var client = newClient()
+
+    /** Discard sockets and worker state tied to the previous Android default network.
+     * Canceled enrollment writes remain uncertain; this never replays them. */
+    fun networkChanged() {
+        val previous = client
+        client = newClient()
+        previous.dispatcher.cancelAll()
+        previous.connectionPool.evictAll()
+        previous.dispatcher.executorService.shutdown()
+    }
 
     private class OneShotJson(private val bytes: ByteArray) : RequestBody() {
         override fun contentType() = "application/json; charset=utf-8".toMediaType()
