@@ -1,5 +1,9 @@
 package cn.sanchuang.jianqu.device
 
+import cn.sanchuang.jianqu.admission.RentalOrderView
+import cn.sanchuang.jianqu.admission.RentalPlanView
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okio.BufferedSink
@@ -149,6 +153,70 @@ internal class DeviceHttpsClient(private val binding: DeviceBinding) {
                 completed(result)
             }
         })
+        return call
+    }
+
+
+    private fun authenticated(credential: DeviceCredential, path: String): Request.Builder {
+        require(credential.binding == binding)
+        return Request.Builder().url(binding.origin + "/api/device/v1" + path)
+            .header("X-Jianqu-Environment", binding.environment.name)
+            .header("Authorization", "Bearer " + credential.token)
+            .header("Accept", "application/json")
+            .header("Cache-Control", "no-store")
+    }
+
+    private fun <T> executeRental(call: Call, completed: (RentalResult<T>) -> Unit, decode: (WireResponse) -> RentalResult<T>) {
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                completed(RentalResult.Failure(when (e) {
+                    is SSLException -> RentalFailure.TLS
+                    is InterruptedIOException -> RentalFailure.TIMEOUT
+                    else -> RentalFailure.NETWORK
+                }))
+            }
+            override fun onResponse(call: Call, response: Response) {
+                val result = try {
+                    response.use { r -> decode(readResponse(r)) }
+                } catch (_: InterruptedIOException) { RentalResult.Failure(RentalFailure.TIMEOUT) }
+                catch (_: Exception) { RentalResult.Failure(RentalFailure.RESPONSE) }
+                completed(result)
+            }
+        })
+    }
+
+    fun rentalPlans(credential: DeviceCredential, completed: (RentalResult<List<RentalPlanView>>) -> Unit): Call {
+        val call = client.newCall(authenticated(credential, "/rental-plans").get().build())
+        executeRental(call, completed) { w -> RentalWire.plans(credential, w.status, w.requestId, w.noStore, w.isJson, w.retryAfter, w.body) }
+        return call
+    }
+
+    fun createRentalOrder(credential: DeviceCredential, planId: String, idempotencyKey: String,
+                          completed: (RentalResult<RentalOrderView>) -> Unit): Call {
+        val body = buildJsonObject { put("planId", planId); put("idempotencyKey", idempotencyKey) }.toString()
+        val call = client.newCall(authenticated(credential, "/rental-orders")
+            .post(OneShotJson(body.toByteArray(Charsets.UTF_8))).build())
+        executeRental(call, completed) { w -> RentalWire.order(credential, w.status, w.requestId, w.noStore, w.isJson, w.retryAfter, w.body) }
+        return call
+    }
+
+    fun rentalOrder(credential: DeviceCredential, orderId: String, completed: (RentalResult<RentalOrderView>) -> Unit): Call {
+        val call = client.newCall(authenticated(credential, "/rental-orders/" + orderId).get().build())
+        executeRental(call, completed) { w -> RentalWire.order(credential, w.status, w.requestId, w.noStore, w.isJson, w.retryAfter, w.body) }
+        return call
+    }
+
+    fun cancelRentalOrder(credential: DeviceCredential, orderId: String, completed: (RentalResult<RentalOrderView>) -> Unit): Call {
+        val call = client.newCall(authenticated(credential, "/rental-orders/" + orderId + "/cancel")
+            .post(OneShotJson(ByteArray(0))).build())
+        executeRental(call, completed) { w -> RentalWire.order(credential, w.status, w.requestId, w.noStore, w.isJson, w.retryAfter, w.body) }
+        return call
+    }
+
+    fun simulatePayment(credential: DeviceCredential, intentId: String, completed: (RentalResult<RentalOrderView>) -> Unit): Call {
+        val call = client.newCall(authenticated(credential, "/payment-intents/" + intentId + "/simulate")
+            .post(OneShotJson(ByteArray(0))).build())
+        executeRental(call, completed) { w -> RentalWire.order(credential, w.status, w.requestId, w.noStore, w.isJson, w.retryAfter, w.body) }
         return call
     }
 
