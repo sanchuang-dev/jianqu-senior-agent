@@ -17,7 +17,7 @@ internal object JianquPageHeader {
     private fun dp(context: Context, n: Int) =
         (context.resources.displayMetrics.density * n + .5f).toInt()
 
-    // Retained for modal controls that have only one compact icon slot.
+    // Shared icon-only return control: a quiet 20dp glyph within a 48dp touch target.
     fun backButton(context: Context, description: String, onBack: () -> Unit): View =
         FrameLayout(context).apply {
             val ui = JianquColors(context)
@@ -27,38 +27,12 @@ internal object JianquPageHeader {
             minimumHeight = minimumWidth
             contentDescription = description
             isFocusable = true
-            addView(JianquIcons.image(context, R.drawable.ic_jq_glass_back, ui.ink),
-                FrameLayout.LayoutParams(dp(context, JianquDimensions.navigationIconDp),
-                    dp(context, JianquDimensions.navigationIconDp), Gravity.CENTER))
-            setOnClickListener { onBack() }
-        }
-
-    private fun labeledBack(context: Context, label: String, onBack: () -> Unit) =
-        LinearLayout(context).apply {
-            val ui = JianquColors(context)
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(context, JianquDimensions.largeActionHeightDp)
-            setPadding(dp(context, JianquSpacing.space10Dp),
-                dp(context, JianquSpacing.space8Dp),
-                dp(context, JianquSpacing.space10Dp),
-                dp(context, JianquSpacing.space8Dp))
-            background = JianquDrawables.touch(context, ui.surface,
-                JianquDimensions.tileRadiusDp, ui.border)
-            contentDescription = label
-            isFocusable = true
             isClickable = true
             addView(JianquIcons.image(context, R.drawable.ic_jq_glass_back, ui.ink).apply {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(context, JianquDimensions.navigationIconDp),
-                dp(context, JianquDimensions.navigationIconDp)))
-            addView(JianquTypography.text(context, label,
-                JianquTypography.supportingSp, ui.ink, true).apply {
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                maxLines = 2
-            }, LinearLayout.LayoutParams(-2, -2).apply {
-                leftMargin = dp(context, JianquSpacing.space4Dp)
-            })
+            },
+                FrameLayout.LayoutParams(dp(context, JianquDimensions.navigationIconDp),
+                    dp(context, JianquDimensions.navigationIconDp), Gravity.CENTER))
             setOnClickListener { onBack() }
         }
 
@@ -82,9 +56,10 @@ internal object JianquPageHeader {
             setPadding(px(JianquSpacing.space12Dp), px(JianquSpacing.space8Dp),
                 px(JianquSpacing.space16Dp), px(JianquSpacing.space8Dp))
         }
-        main.addView(labeledBack(context,
+        main.addView(backButton(context,
             JianquPageNavigation.backLabel(backDescription, parentTitle), onBack),
-            LinearLayout.LayoutParams(-2, -2))
+            LinearLayout.LayoutParams(px(JianquDimensions.compactActionHeightDp),
+                px(JianquDimensions.compactActionHeightDp)))
 
         val location = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
