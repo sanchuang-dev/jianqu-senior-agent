@@ -1,4 +1,4 @@
-name: Android prototype APK (debug)
+name: Android quality gate
 
 on:
   pull_request:
@@ -6,6 +6,11 @@ on:
   push:
     branches: [dev, test, prod]
   workflow_dispatch:
+    inputs:
+      publish_prod:
+        description: Publish a verified, signed prod HEAD to GitHub Releases (requires approval)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,8 +21,12 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name == 'pull_request' || (github.repository == 'sanchuang-dev/jianqu-senior-agent' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/test' || github.ref == 'refs/heads/prod'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      candidate: ${{ steps.plan.outputs.candidate }}
+      artifact: ${{ steps.plan.outputs.artifact }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,23 +41,139 @@ jobs:
       - name: Install Android SDK 35
         run: sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build debug APK and verify lint
-        run: bash ./gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug --console=plain
-      - name: Record artifact fingerprint
+      - name: Test CI contract
+        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
+      - name: Prepare PR quality-only build
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/ci/android_build.py prepare
+      - name: Prepare branch build
+        id: plan
+        if: github.event_name != 'pull_request'
+        env:
+          JIANQU_TEST_API_BASE_URL: ${{ vars.JIANQU_TEST_API_BASE_URL }}
+          JIANQU_PROD_API_BASE_URL: ${{ vars.JIANQU_PROD_API_BASE_URL }}
+        run: python3 scripts/ci/android_build.py prepare
+      - name: Run selected quality and build tasks
         shell: bash
         run: |
           set -euo pipefail
-          cd app/build/outputs/apk/debug
-          test -s app-debug.apk
-          sha256sum app-debug.apk > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          echo 'ANDROID_DEBUG_BUILD_ONLY=true' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Debug APK is not a signed release nor evidence of device acceptance.' >> "$GITHUB_STEP_SUMMARY"
+          read -r -a tasks <<< "$JIANQU_GRADLE_TASKS"
+          bash ./gradlew --no-daemon --max-workers=2 "${tasks[@]}" --console=plain
+      - name: Validate APKs and record build metadata
+        run: python3 scripts/ci/android_build.py collect
+      - name: Verify signing with ephemeral test key (PR only)
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/ci/android_sign.py self-test
       - uses: actions/upload-artifact@v4
         with:
-          name: jianqu-debug-${{ github.sha }}
-          path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/apk/debug/SHA256SUMS.txt
+          name: ${{ env.JIANQU_ARTIFACT_NAME }}
+          path: build/ci-delivery/
           retention-days: 7
           if-no-files-found: error
+
+  sign:
+    needs: build
+    if: needs.build.outputs.candidate == 'true' && github.event_name != 'pull_request' && (github.ref_name != 'prod' || (github.event_name == 'workflow_dispatch' && inputs.publish_prod == true))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: jianqu-${{ github.ref_name }}
+    outputs:
+      ready: ${{ steps.sign.outputs.ready }}
+      artifact: jianqu-signed-${{ github.ref_name }}-${{ github.sha }}-a${{ github.run_attempt }}
+      signer: ${{ steps.sign.outputs.signer }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - run: sdkmanager --install 'build-tools;35.0.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: build/candidate
+      - name: Sign candidate and verify pinned certificate
+        id: sign
+        env:
+          JIANQU_KEYSTORE_B64: ${{ secrets.JIANQU_KEYSTORE_B64 }}
+          JIANQU_KEYSTORE_PASSWORD: ${{ secrets.JIANQU_KEYSTORE_PASSWORD }}
+          JIANQU_KEY_ALIAS: ${{ secrets.JIANQU_KEY_ALIAS }}
+          JIANQU_KEY_PASSWORD: ${{ secrets.JIANQU_KEY_PASSWORD }}
+          JIANQU_SIGNER_SHA256: ${{ vars.JIANQU_SIGNER_SHA256 }}
+        run: python3 scripts/ci/android_sign.py sign
+      - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.ready == 'true'
+        with:
+          name: jianqu-signed-${{ github.ref_name }}-${{ github.sha }}-a${{ github.run_attempt }}
+          path: build/signed/
+          retention-days: 14
+          if-no-files-found: error
+
+  publish-prod:
+    needs: [build, sign]
+    if: github.repository == 'sanchuang-dev/jianqu-senior-agent' && github.ref == 'refs/heads/prod' && github.event_name == 'workflow_dispatch' && inputs.publish_prod == true && needs.sign.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: jianqu-prod-release
+    permissions:
+      contents: write
+    concurrency:
+      group: jianqu-production-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.sign.outputs.artifact }}
+          path: build/signed
+      - name: Publish only verified current prod
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JIANQU_SIGNER_SHA256: ${{ vars.JIANQU_SIGNER_SHA256 }}
+          JIANQU_RELEASE_ENABLED: ${{ vars.JIANQU_RELEASE_ENABLED }}
+        run: python3 scripts/ci/android_release.py
+
+  publish-proto:
+    needs: [build, sign]
+    if: github.repository == 'sanchuang-dev/jianqu-senior-agent' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/test') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.sign.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: jianqu-proto-distribution
+    concurrency:
+      group: jianqu-proto-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - run: sdkmanager --install 'build-tools;35.0.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.sign.outputs.artifact }}
+          path: build/signed
+      - name: Install SSH transport
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends sshpass
+      - name: Publish only signed current Dev/Test candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JIANQU_PROTO_PUBLISH_ENABLED: ${{ vars.JIANQU_PROTO_PUBLISH_ENABLED }}
+          JIANQU_EXPECTED_SIGNER: ${{ needs.sign.outputs.signer }}
+          SSH_HOST: ${{ secrets.PROTO_SERVER_A_HOST }}
+          SSH_USER: ${{ secrets.PROTO_SERVER_A_USER }}
+          SSH_PORT: ${{ secrets.PROTO_SERVER_A_PORT }}
+          SSHPASS: ${{ secrets.PROTO_SERVER_A_PASSWORD }}
+        run: python3 scripts/ci/publish_proto.py
