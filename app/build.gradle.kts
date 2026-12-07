@@ -31,7 +31,7 @@ android {
             require(it.matches(Regex("[0-9]+")))
             it.toInt().also { code -> require(code in 10001..2100000000) }
         } ?: 4
-        versionName = "0.2.2-preview"
+        versionName = "0.2.2"
         buildConfigField("String", "TEST_API_BASE_URL", "\"\"")
         buildConfigField("String", "PROD_API_BASE_URL", "\"\"")
     }
