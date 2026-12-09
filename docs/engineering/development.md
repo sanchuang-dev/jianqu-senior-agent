@@ -52,6 +52,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 设备行为验证至少记录：APK 对应 commit、Android/ROM、分辨率/方向、实际操作路径和未测项。不要拿旧截图证明新提交。
 
+### 目标实体机调查入口
+
+- [2026-12-09 闺蜜机实体机尽调与设备管理方案研究](device-due-diligence-20261209.md)：真实硬件、屏幕和固件读数；Device Owner 静默安装/升级/卸载 POC；独立管理 APK 技术提案与待验证边界。此为日期证据与提案，不替代现行架构或跨端合同。
+
 ## 4. 测试分层
 
 ### JVM unit test
