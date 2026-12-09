@@ -59,6 +59,18 @@ class IdentityInstrumentation : Instrumentation() {
             val controlName = "identity_instrumentation_$id"
             val control = targetContext.getSharedPreferences(controlName, Context.MODE_PRIVATE)
             val scopes = listOf(pending, saved, other, partial)
+            if (arguments.getString("phase") == "appOpsSchedule") {
+                AppOpsScheduleChecks.run(targetContext, ::verify)
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream","APP_OPS_SCHEDULE_PASS") })
+                return
+            }
+            if (arguments.getString("phase") in setOf("appOpsWrite","appOpsRead")) {
+                AppOpsDeviceChecks.run(targetContext, pending, arguments.getString("phase")!!, id, ::verify)
+                finish(Activity.RESULT_OK, Bundle().apply {
+                    putString("stream", "APP_OPS_DEVICE_PASS phase=" + arguments.getString("phase") + " pid=" + Process.myPid())
+                })
+                return
+            }
             if (arguments.getString("phase") == "admission") {
                 AdmissionDeviceChecks.run(this, targetContext, pending, ::verify)
                 finish(Activity.RESULT_OK, Bundle().apply {

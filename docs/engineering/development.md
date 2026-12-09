@@ -20,7 +20,7 @@
 - `compileSdk = 35`
 - 当前 `targetSdk = 33`
 - Java / Kotlin JVM target = 17
-- 一个普通可安装 APK；不依赖 Root、系统签名、Device Owner 或 OEM ROM。
+- 一个普通可安装 APK；不依赖 Root、系统签名、Device Owner 或 OEM ROM 才能运行。APP-OPS 的受管静默运维按独立合同获得系统授权；权限不足不妨碍正常桌面及既有业务。
 
 `targetSdk=33` 是已知技术债，不在普通卫生卡中顺手升级。升级 target SDK 会改变平台兼容和权限行为，应独立建卡并做设备回归。
 
@@ -51,6 +51,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 设备行为验证至少记录：APK 对应 commit、Android/ROM、分辨率/方向、实际操作路径和未测项。不要拿旧截图证明新提交。
+
+### 目标实体机调查入口
+
+- [2026-12-09 闺蜜机实体机尽调与设备管理方案研究](device-due-diligence-20261209.md)：真实硬件、屏幕和固件读数；Device Owner 静默安装/升级/卸载及 APP-OPS-01 自身升级 POC；原双 APK 提案已撤回，保留一个 APK。此为日期证据，不替代 [BCM 跨端契约](https://github.com/sanchuang-dev/jianqu-admin/blob/dev/docs/DEVICE-API-V1.md#9-设备应用远程运维扩展app-ops) 或实际产品验收。
 
 ## 4. 测试分层
 
@@ -123,6 +127,13 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - 新依赖必须解决当前明确问题，并考虑 APK 体积、Android 11 兼容、许可证、维护状态和安全面。
 - 不为了一个简单状态机引入通用框架；也不要为了“零依赖”重复实现成熟安全协议。
 - 第三方 SDK 必须有退出/失败路径，不能让 Launcher 基础 HOME 被外部服务拖死。
+
+### APP-OPS 客户端基础
+
+- APP-OPS 05 使用既有 DeviceHttpsClient、设备 Keystore、严格 JSON 投影与 AtomicFile journal（按环境、origin、设备、installationId 和凭证代际隔离）。AndroidX WorkManager 固定 2.10.2，兼容 compileSdk 35；周期唯一工作 >=15 分钟，前台 60 秒仅触发同一入口，网络约束和有限退避。没有第二套调度器。
+- 05 不消耗 execute permit、不安装/卸载、不自动激活真实运维。AppOpsScheduler 的 isolated activation 仅供专用 DEV 测试使用；后续 08 实现执行器后才按正式任务合同接入应用生命周期。不得直接在 TEST/PROD 启用孤立领取。
+- Android instrumentation：使用独立 localDevelopment APK（配置 JIANQU_TEST_API_BASE_URL=https://appops05-isolated.example.invalid），执行 IdentityInstrumentation 的 appOpsWrite/appOpsRead 两个阶段，中间 force-stop，使用同一随机 runId；appOpsSchedule 核对 WorkManager 唯一工作、环境隔离和取消。网络未验证时不放宽真实约束。仅在独立可恢复测试设备执行。
+- BCM wire 真相源仍是后端 Device API §9 及共享 contracts。JVM 测试资源 appops-contract-339c2ba.json 是后端合并树的隔离 SQLite/HTTP 测试实际响应，未含凭证或生产数据，不代表 Android 已与真实服务器完成实时联验。
 
 ## 9. 发布与版本
 

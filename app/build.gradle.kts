@@ -78,6 +78,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.work:work-runtime:2.10.2")
     // Explicit one-shot HTTP requests, total call deadline, and strict JSON types.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
