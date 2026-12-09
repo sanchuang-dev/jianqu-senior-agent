@@ -20,7 +20,7 @@
 - `compileSdk = 35`
 - 当前 `targetSdk = 33`
 - Java / Kotlin JVM target = 17
-- 一个普通可安装 APK；不依赖 Root、系统签名、Device Owner 或 OEM ROM。
+- 一个普通可安装 APK；不依赖 Root、系统签名、Device Owner 或 OEM ROM 才能运行。APP-OPS 的受管静默运维按独立合同获得系统授权；权限不足不妨碍正常桌面及既有业务。
 
 `targetSdk=33` 是已知技术债，不在普通卫生卡中顺手升级。升级 target SDK 会改变平台兼容和权限行为，应独立建卡并做设备回归。
 
@@ -54,7 +54,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ### 目标实体机调查入口
 
-- [2026-12-09 闺蜜机实体机尽调与设备管理方案研究](device-due-diligence-20261209.md)：真实硬件、屏幕和固件读数；Device Owner 静默安装/升级/卸载 POC；独立管理 APK 技术提案与待验证边界。此为日期证据与提案，不替代现行架构或跨端合同。
+- [2026-12-09 闺蜜机实体机尽调与设备管理方案研究](device-due-diligence-20261209.md)：真实硬件、屏幕和固件读数；Device Owner 静默安装/升级/卸载及 APP-OPS-01 自身升级 POC；原双 APK 提案已撤回，保留一个 APK。此为日期证据，不替代 [BCM 跨端契约](https://github.com/sanchuang-dev/jianqu-admin/blob/dev/docs/DEVICE-API-V1.md#9-设备应用远程运维扩展app-ops) 或实际产品验收。
 
 ## 4. 测试分层
 

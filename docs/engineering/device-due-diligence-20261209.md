@@ -1,6 +1,6 @@
 # 闺蜜机实体机尽调与设备管理方案研究（2026-12-09）
 
-状态：**单台实测证据 + 技术提案，待维护者裁决**。本记录不修改当前生产架构、不授权施工或发布。采样对象为维护者现场连接的国产板卡闺蜜机；不是 Windows 模拟器，也不代表所有供应批次。读数随运行状态变化，物理规格以采购资料/实测补齐。
+状态：**单台实测证据 + 后续架构裁决（APP-OPS-02）**。本记录不修改当前生产架构、不授权施工或发布。采样对象为维护者现场连接的国产板卡闺蜜机；不是 Windows 模拟器，也不代表所有供应批次。读数随运行状态变化，物理规格以采购资料/实测补齐。
 
 ## 1. 硬件与固件基线
 
@@ -103,49 +103,24 @@ adb logcat -d -s JQOwnerPOC:I '*:S'
 
 logcat 为易失证据，本节保存当时观测回执；管理包源和构建物暂留上述 Windows 隔离目录，未纳入产品源码；不是永久可访问的 CI 产物。禁止收集或提交完整账户/设备唯一标识、配对秘密、业务凭证。复现实验前另行确认设备归属与可撤销路径。
 
-### 本次没有证明的能力
+### 10:47 首次实验没有证明的能力
 
 没有测试生产非 testOnly DPC 的授予/退出、Owner 重启保留、管理程序自身升级、正式 Launcher 覆盖升级/数据与 Keystore 凭证保留、默认 HOME 持久性、第三方真实 APK 兼容、后台任务/网络/重启恢复、屏灭/Doze/厂家后台限制、长时间负载、不同批次固件。testOnly 可由 shell 移除管理员，不代表正式 DPC 可同样撤销。禁止把实验成功直接当作生产放量许可。
 
-## 5. 建议方案：独立设备管理服务 + Launcher
+## 5. 维护者架构裁决与后续实测（2026-12-09）
 
-**建议而非已生效的架构合同**。当前仓库 AGENTS 和开发指南仍明确普通单 APK；本提案待维护者批准后，才修改架构规则并建立工作项。产品唯一真相源为后台 [BCM 总体架构](https://github.com/sanchuang-dev/jianqu-admin/blob/dev/docs/JIANQU-ARCHITECTURE.md) 与 [应用分发 PRD V0.1](https://github.com/sanchuang-dev/jianqu-admin/blob/dev/docs/APP-DISTRIBUTION-PRD-V0.1.md)。二者当前分别承载 Launcher 升级和第三方分发，并未批准双 APK/远程卸载合同；批准后在其唯一入口统一修订，不在客户端重复定义 wire contract。
+首次尽调曾提出独立 Device Manager APK 以隔离 Launcher 升级失败风险。该提案已由维护者明确撤回，**不得作为实施路线**；历史提案可在本 PR 的原始提交中查阅。当前只建设设备应用远程运维，不做 MDM，保持一个 BCM、一个 Launcher APK、一个 :app，不增加第二身份或守护进程。采用 Android 官方 DevicePolicyManager/DeviceAdminReceiver、PackageInstaller/PackageManager、WorkManager（05 兼容后锁版）及已有 OkHttp、Serialization、Keystore。普通非管理设备仍可运行；系统权限不足时只允许正规确认路径或明确受限。产品、权限、任务和 wire 的唯一正式入口在后台 [总体架构](https://github.com/sanchuang-dev/jianqu-admin/blob/dev/docs/JIANQU-ARCHITECTURE.md)、[应用分发与远程运维 PRD](https://github.com/sanchuang-dev/jianqu-admin/blob/dev/docs/APP-DISTRIBUTION-PRD-V0.1.md)、[设备 API V1 §9](https://github.com/sanchuang-dev/jianqu-admin/blob/dev/docs/DEVICE-API-V1.md#9-设备应用远程运维扩展app-ops)；当前契约 PR [BCM #45](https://github.com/sanchuang-dev/jianqu-admin/pull/45)。客户端不复制 wire 规则。
 
-### 为什么分开
+### APP-OPS-01 三轮独立实验
 
-单 APK 的初期成本较低，但升级 Launcher 会终止其进程，若新版本不能启动，远程维修链也可能中断。独立管理 APK 将产品界面与安装运维隔离，具有单独恢复 Launcher 的机会；它也会有后台存活、自身升级等风险，不能承诺永远在线。保持两个模块同一 Android 仓库、一个 BCM 后台，不建独立 MDM/AI 服务。管理程序暂称 Jianqu Device Manager，非 AI Agent；正式包名待合同确定。
+| 轮次 | 实际证据 | 结论 |
+|---|---|---|
+| 1，Android 12 实体机 | [原始记录](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/83#issuecomment-7540456818)：v1 自身提交 session，系统 INSTALL_FAILED_TEST_ONLY，版本仍为1；已撤销、清理 | 目标 testOnly APK 不能走普通 PackageInstaller 安装 |
+| 2，Android 11 独立模拟器 | [原始记录](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/83#issuecomment-7540520816)：非 testOnly 同签名自更新；新进程、HOME、Owner、Keystore、原任务及重启恢复；直接 shell 撤销非 testOnly Owner 被拒绝，实验自身调用废弃测试 API 退出 | 核心机制可行，不能外推生产退出 |
+| 3，Android 11 模拟器与 Android 12 实体机 | [原始记录](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/83#issuecomment-7540810510)：v1 为 testOnly，目标 v2 无 testOnly；真机 versionCode=2，新进程 MY_PACKAGE_REPLACED、原任务/凭证/HOME/Owner 保留，实验身份安全撤销且恢复原厂 HOME；模拟器重启通过 | 真机核心自升级已验证；混合身份只用于实验，不进入正式交付 |
 
-| Launcher | Device Manager（提案） |
-| --- | --- |
-| HOME、真实租赁支付、服务与生活福利 UI、启动已安装应用 | 独立 APK、原生 Device Owner、设备运行/能力上报、安装队列、结果核验 |
-| 沿用现有包名 cn.sanchuang.jianqu 和生产签名 | 独立包名、长期签名及发布渠道；权限与任务最小化 |
-| 继续保留普通 Launcher/用户确认安装模式 | 负责合规授权下的静默安装、覆盖升级、受管理第三方应用卸载 |
-| 不因管理服务缺失而使已有正常租赁/桌面功能失效 | 不掌管支付、个人数据、聊天、健康或租赁锁机，不提供任意 shell/远控/擦除 |
+维护者接受 [APP-OPS-01 #83](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/83) 为完成技术可行性验证。复现源码、脚本和日志在三轮 Issue 记录所列 Windows/Termux 隔离目录；非正式产品构建、不使用生产签名。保留首次实验原始事实，不用后续结果改写其未验证边界。
 
-### 设备身份、初始化、生命周期
+### 仍需验证的实际产品边界
 
-- 同一个 BCM 平台资产/设备 ID，不新建平行资产库，不用硬件序列号替代身份。Launcher 与管理服务有独立、环境绑定、可撤销且作用域不同的安装实例凭证；不能复制 Launcher token、共享 UID 或跨包读取私有数据。具体配对/绑定机制先设计契约并验证资产归属，不能用包名作认证。
-- 新机初始化优先 ADB 授权或供应商支持的合规预置；先查用户、账号、已有 Owner，确认现场授权与退出计划。量产不得使用 testOnly；不向已交付的未知状态设备无条件调用 dpm set-device-owner。ADB 是入库/维修工具，不是日常远程命令通道；验证后关闭不必要调试。
-- 管理能力与租赁授权、欠费及个人身份相互独立；不利用 DPC 实现融资/租赁锁机或绕过同意。设备回收、管理权退出/交接必须另有可验证流程，不能承诺退出一定不需要恢复出厂。
-- 管理服务存活与恢复：采用标准 Android 生命周期、持久化任务、WorkManager 等必要能力，先实际验证开机/锁屏/Doze/DuraSpeed、后台执行限制。WorkManager 周期任务并非实时推送；V1 约定轮询时延，不先引入 MQTT 或持久 socket。是否需要合规前台服务及厂商自启动配置以真机结果决定。
-
-### 应用运营与安全
-
-- 同一任务机制支持 Launcher 指定版本覆盖升级、第三方应用推送/更新/显式卸载。先单机再逐批推进，不用应用下架自动触发卸载。已有 PRD V0.1 明确排除强制卸载；新增受管理应用显式卸载须经产品裁决、授权和审计，不覆盖用户自装应用。
-- 统一 HTTPS 下载、任务 ID、目标资产/环境/包名、批准版本及哈希、签名兼容、minSdk/ABI、大小、存储空间校验。APK 必须来自合法授权来源；完整 APK 优先，不重新签名第三方应用。只安装指定允许包与版本；禁止任意 URL、任意 shell 和系统包卸载。签名不匹配、降级、目标冲突、管理权缺失等明确失败。
-- 实际安装结果取 PackageInstaller 状态及 PackageManager 查询；不以下载完成/命令已发送当成功。下载与安装状态持久化，断网/重启后重新核对系统包状态；幂等领取/回执、限次退避、取消未执行任务、未知结果先查证。安装串行；低资源机器建议初始下载并发 1，性能证据充分后可调整至现有 PRD 上限 2，避免大文件占内存。
-- 普通权限 Android 11 走系统确认安装；Android 12 已有应用的免确认更新受安装来源/目标 SDK/权限等条件限制，不视为普遍静默能力。Owner 权限不足时回报原因并按用户确认降级。无障碍模拟点击、Root 等不作为产品路径。
-- Launcher 远程升级保留生产包名和原长期签名，版本号单调递增，安装后核对实际版本、首次启动健康及业务配对恢复，区分安装成功与产品可用。回滚采用旧稳定代码重建更高 versionCode 的同签名修复包，并验证数据 schema 向前/向后兼容；不强行降级。
-- 管理服务自己升级是独立高风险任务：保持 Owner 组件名与签名稳定，先小范围更新，升级前保存任务状态，新进程恢复后核对并回执；失联需要现场恢复通道。独立 APK 不是免故障保证。
-
-## 6. 建议推进及验收门槛
-
-这是工作分解建议，不是新台账；现有 APP-01～08 计划在后台 PRD 统一修订，不重复建同义工程卡。
-
-1. **技术验证补齐**：实体机测试专用 DPC 重启/后台/自升级、生产非 testOnly Owner 初始化及退出方案（单独获准），真实 Launcher 独立覆盖升级并保持数据/凭证；不在本次尽调擅自授权长期 Owner。
-2. **合同**：在 BCM 现有设备身份与 APP-01 契约中确定独立安装实例、能力上报、版本库、任务和回执、角色授权、撤销/回收边界；同步更新客户端架构约束。
-3. **最小纵切**：管理服务正常运行 → 单台 TEST 设备领取 Launcher 指定高版本任务 → HTTPS 下载/验签 → 静默安装 → 新 Launcher 正常启动及凭证/租赁状态恢复 → 实际版本回执。
-4. **第三方运营**：沿现有 APP-02/03/04 等切片建设应用档案、APK 元数据、生活福利展示、任务下发、合规测试 APK 的安装/升级/卸载及用户确认降级；只在受管理应用范围内卸载。
-5. **实际量产门槛**：至少针对采购固件/批次、低内存/低存储/网络中断、关屏和重启、失联恢复、连续多包分发、默认 HOME、回收数据清理做验证；确认现场出厂授权 SOP 和签名备份恢复。业务租赁不受管理任务异常污染。任何测试/生产晋级单独授权。
-
-本机 POC 证明了核心原生权限路径，不证明全量交付可靠性。建议保留 Android 11 最低支持，使用本机 Android 12 固件作为第一目标硬件，并把模拟器密度/尺寸调整为独立研发配置。未确认的物理参数、供应商支持和生产运维边界不可用推测填空。
+单 APK 自升级仍有进程退出、坏版本不能恢复的风险；持久化原任务、校验目标版本、新进程健康回执、有限重试及未知状态是产品门槛，不以下载或系统安装回调等同成功。签名不匹配或降级禁止，修复版本需以同签名更高 versionCode 构建并验证兼容性。正式 Launcher 与稳定签名、实体机整机重启、正式 Owner 初始化/退出、厂商后台限制、回收数据清理、现场救援仍待 [APP-OPS-07](https://github.com/sanchuang-dev/jianqu-admin/issues/44) 实际联合验收。真机重启因没有独立可靠的远程清理连接而未执行。不得用 testOnly 撤销成功或废弃 clearDeviceOwnerApp 测试行为承诺生产安全退出。无授权不恢复出厂、不动生产设备。任务顺序唯一来源为 [APP-OPS #39](https://github.com/sanchuang-dev/jianqu-admin/issues/39)。
