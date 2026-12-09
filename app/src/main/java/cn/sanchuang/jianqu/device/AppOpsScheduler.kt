@@ -1,0 +1,117 @@
+package cn.sanchuang.jianqu.device
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import androidx.work.*
+import cn.sanchuang.jianqu.environment.BuildEnvironment
+import cn.sanchuang.jianqu.environment.BuildIdentity
+import cn.sanchuang.jianqu.environment.RuntimeEnvironment
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+
+/** 05 cannot activate consumption on deployed devices: no executor exists yet.
+ * Only a DEV build with explicit isolated TEST enrollment can exercise this entry.
+ * The next slice must explicitly connect the lifecycle and real executor. */
+internal object AppOpsScheduler {
+    private const val SCOPE = "scope"
+    private const val CONTROL = "app_ops_isolated_test"
+    private val lock = ReentrantLock()
+    private val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+    private fun control(context: Context) = context.getSharedPreferences(CONTROL,Context.MODE_PRIVATE)
+    private fun identity(context: Context): Pair<KeystoreDeviceIdentity,String>? {
+        val policy = BuildEnvironment.policy
+        if(policy.identity != BuildIdentity.DEV) return null
+        val selection = context.getSharedPreferences("business_environment",Context.MODE_PRIVATE)
+        if(selection.getString("selection",null) != RuntimeEnvironment.TEST.name) return null
+        val binding = DeviceBinding.from(policy,RuntimeEnvironment.TEST) ?: return null
+        val store = KeystoreDeviceIdentity(context,binding)
+        val c = (store.credential() as? CredentialRead.Present)?.credential ?: return null
+        val installation = store.installationId() ?: return null
+        return store to appOpsScope(c,installation)
+    }
+    private fun periodicName(scope: String) = "jianqu-appops-periodic-$scope"
+    private fun immediateName(scope: String) = "jianqu-appops-now-$scope"
+    private fun input(scope: String) = workDataOf(SCOPE to scope)
+
+    /** No application or exported component calls this in 05. For isolated instrumentation only. */
+    fun enableIsolated(context: Context): String? {
+        val (_,scope) = identity(context) ?: return null
+        val previous = control(context).getString(SCOPE,null)
+        if(previous != null && previous != scope) disable(context,previous)
+        check(control(context).edit().putString(SCOPE,scope).commit())
+        val work = PeriodicWorkRequestBuilder<AppOpsWorker>(15,TimeUnit.MINUTES)
+            .setInputData(input(scope)).setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,60,TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(periodicName(scope),ExistingPeriodicWorkPolicy.KEEP,work)
+        return scope
+    }
+    fun disable(context: Context, scope: String) {
+        if(control(context).getString(SCOPE,null) == scope) check(control(context).edit().remove(SCOPE).commit())
+        WorkManager.getInstance(context).cancelUniqueWork(periodicName(scope))
+        WorkManager.getInstance(context).cancelUniqueWork(immediateName(scope))
+    }
+    fun enqueue(context: Context, scope: String) {
+        if(control(context).getString(SCOPE,null) != scope || identity(context)?.second != scope) return
+        val work = OneTimeWorkRequestBuilder<AppOpsWorker>().setInputData(input(scope))
+            .setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,60,TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(immediateName(scope),ExistingWorkPolicy.KEEP,work)
+    }
+    fun run(context: Context, scope: String, stopped: () -> Boolean): AppOpsWire.Result {
+        if(!lock.tryLock()) return AppOpsWire.Result.Rejected("busy")
+        try {
+            val (store,currentScope) = identity(context) ?: return AppOpsWire.Result.Rejected("identity_changed")
+            val prefs = control(context)
+            if(currentScope != scope || prefs.getString(SCOPE,null) != scope) return AppOpsWire.Result.Rejected("identity_changed")
+            val blockedUntil = prefs.getLong("retry-$scope",0)
+            if(System.currentTimeMillis() < blockedUntil) return AppOpsWire.Result.Rejected("rate_limited")
+            val credential = (store.credential() as? CredentialRead.Present)?.credential ?: return AppOpsWire.Result.Rejected("identity_changed")
+            fun current() = !stopped() && prefs.getString(SCOPE,null) == scope && identity(context)?.second == scope &&
+                (store.credential() as? CredentialRead.Present)?.credential?.token == credential.token
+            if(!current()) return AppOpsWire.Result.Rejected("identity_changed")
+            val journal = AppOpsJournal(AtomicAppOpsStorage(context,scope),scope)
+            val client = DeviceHttpsClient(store.binding)
+            val result = try {
+                AppOpsRunner(journal,::current,{ route,id,body -> client.appOps(credential,route,id,body) },
+                    { names -> AppOpsObservations.poll(context,names) }).run()
+            } finally { client.close() }
+            if(current()) {
+                if(result is AppOpsWire.Result.IdentityRejected) {
+                    // Admission owns credential clearing; stop this scope, without racing its pairing state.
+                    disable(context,scope)
+                } else if(result is AppOpsWire.Result.Rejected && result.code == "rate_limited" && result.retrySeconds > 0) {
+                    check(prefs.edit().putLong("retry-$scope",System.currentTimeMillis()+result.retrySeconds*1000).commit())
+                }
+            }
+            return result
+        } finally { lock.unlock() }
+    }
+}
+
+/** Foreground cadence uses the same unique WorkManager request and the same execution lock. */
+internal class AppOpsForeground(private val context: Context, private val scope: String) {
+    private val handler = Handler(Looper.getMainLooper())
+    private var active = false
+    private val tick = object : Runnable {
+        override fun run() {
+            if(!active) return
+            AppOpsScheduler.enqueue(context,scope)
+            handler.postDelayed(this,60000)
+        }
+    }
+    fun start() { if(!active) { active=true; handler.post(tick) } }
+    fun stop() { active=false; handler.removeCallbacks(tick) }
+}
+
+/** WorkManager instantiates this in the existing APK/process. */
+class AppOpsWorker(context: Context, parameters: WorkerParameters): Worker(context,parameters) {
+    override fun doWork(): Result {
+        val scope = inputData.getString("scope") ?: return Result.failure()
+        if(!scope.matches(Regex("[a-f0-9]{64}"))) return Result.failure()
+        return when(val r = AppOpsScheduler.run(applicationContext,scope){ isStopped }) {
+            AppOpsWire.Result.Network -> if(runAttemptCount < 2) Result.retry() else Result.success()
+            is AppOpsWire.Result.Rejected -> if(r.code == "server" && runAttemptCount < 2) Result.retry() else Result.success()
+            else -> Result.success()
+        }
+    }
+}
