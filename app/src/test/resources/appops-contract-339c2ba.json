@@ -1,0 +1,526 @@
+{
+  "backendCommit": "339c2ba1af797a18b8571cb19e35b580ae7c8618",
+  "responses": [
+    {
+      "route": "CATALOG",
+      "status": 200,
+      "requestId": "c520c09d-4970-4149-9b8f-96eeb6594312",
+      "noStore": true,
+      "isJson": true,
+      "taskId": null,
+      "eventId": null,
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705347,
+        "apps": [
+          {
+            "appId": "602ace62-72af-443b-872c-6b734a00b96c",
+            "packageName": "com.example.appops",
+            "displayName": "Fixture",
+            "iconUrl": null,
+            "description": "",
+            "category": "LIFE_BENEFITS",
+            "sortOrder": 0,
+            "versionId": "e474df4c-8285-40e6-b622-d0f3db8ecbe9",
+            "versionCode": 101
+          }
+        ]
+      }
+    },
+    {
+      "route": "POLL",
+      "status": 200,
+      "requestId": "089cf690-c890-499a-a768-b23716fd68b0",
+      "noStore": true,
+      "isJson": true,
+      "taskId": null,
+      "eventId": null,
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705438,
+        "appOpsEnabled": true,
+        "task": {
+          "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+          "action": "INSTALL",
+          "appId": "602ace62-72af-443b-872c-6b734a00b96c",
+          "packageName": "com.example.appops",
+          "versionId": "e474df4c-8285-40e6-b622-d0f3db8ecbe9",
+          "target": {
+            "versionCode": 101,
+            "versionName": "1.0.1",
+            "sizeBytes": 8536,
+            "sha256": "3a55c943bd7d0a33efd2c724392ac0774c30450d01659cbb40f48ed2150b2557",
+            "signerSha256": "8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99",
+            "minSdk": 30,
+            "abis": []
+          },
+          "expectedInstalledVersionCode": null,
+          "expectedSignerSha256": null,
+          "status": "CLAIMED",
+          "stopRequested": false,
+          "lastEventSeq": 0,
+          "createdAt": 1796804705403,
+          "updatedAt": 1796804705437
+        }
+      }
+    },
+    {
+      "route": "RECEIPT",
+      "status": 200,
+      "requestId": "04ff235d-9314-42d5-a976-34edd7e94a63",
+      "noStore": true,
+      "isJson": true,
+      "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+      "eventId": null,
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705458,
+        "task": {
+          "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+          "action": "INSTALL",
+          "appId": "602ace62-72af-443b-872c-6b734a00b96c",
+          "packageName": "com.example.appops",
+          "versionId": "e474df4c-8285-40e6-b622-d0f3db8ecbe9",
+          "target": {
+            "versionCode": 101,
+            "versionName": "1.0.1",
+            "sizeBytes": 8536,
+            "sha256": "3a55c943bd7d0a33efd2c724392ac0774c30450d01659cbb40f48ed2150b2557",
+            "signerSha256": "8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99",
+            "minSdk": 30,
+            "abis": []
+          },
+          "expectedInstalledVersionCode": null,
+          "expectedSignerSha256": null,
+          "status": "READY",
+          "stopRequested": false,
+          "lastEventSeq": 1,
+          "createdAt": 1796804705403,
+          "updatedAt": 1796804705457
+        }
+      }
+    },
+    {
+      "route": "RECEIPT",
+      "status": 200,
+      "requestId": "8f7f0597-97bd-4e1e-aa77-223c4f986bc1",
+      "noStore": true,
+      "isJson": true,
+      "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+      "eventId": null,
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705464,
+        "task": {
+          "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+          "action": "INSTALL",
+          "appId": "602ace62-72af-443b-872c-6b734a00b96c",
+          "packageName": "com.example.appops",
+          "versionId": "e474df4c-8285-40e6-b622-d0f3db8ecbe9",
+          "target": {
+            "versionCode": 101,
+            "versionName": "1.0.1",
+            "sizeBytes": 8536,
+            "sha256": "3a55c943bd7d0a33efd2c724392ac0774c30450d01659cbb40f48ed2150b2557",
+            "signerSha256": "8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99",
+            "minSdk": 30,
+            "abis": []
+          },
+          "expectedInstalledVersionCode": null,
+          "expectedSignerSha256": null,
+          "status": "READY",
+          "stopRequested": false,
+          "lastEventSeq": 1,
+          "createdAt": 1796804705403,
+          "updatedAt": 1796804705457
+        }
+      }
+    },
+    {
+      "route": "AUTHORIZE",
+      "status": 200,
+      "requestId": "b44c4cb4-16cb-4001-a2b0-3cfe3ac17a63",
+      "noStore": true,
+      "isJson": true,
+      "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+      "eventId": "23d9a32f-4028-42d1-ab79-cb0780ac879e",
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705476,
+        "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+        "eventId": "23d9a32f-4028-42d1-ab79-cb0780ac879e",
+        "expiresAt": 1796804765472
+      }
+    },
+    {
+      "route": "AUTHORIZE",
+      "status": 200,
+      "requestId": "0f805e79-a8d6-4a45-8fc4-120277e469ab",
+      "noStore": true,
+      "isJson": true,
+      "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+      "eventId": "23d9a32f-4028-42d1-ab79-cb0780ac879e",
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705483,
+        "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+        "eventId": "23d9a32f-4028-42d1-ab79-cb0780ac879e",
+        "expiresAt": 1796804765472
+      }
+    },
+    {
+      "route": "RECEIPT",
+      "status": 200,
+      "requestId": "1f02abf9-a7e2-4713-8f6f-4b64cec0b3e4",
+      "noStore": true,
+      "isJson": true,
+      "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+      "eventId": null,
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705500,
+        "task": {
+          "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+          "action": "INSTALL",
+          "appId": "602ace62-72af-443b-872c-6b734a00b96c",
+          "packageName": "com.example.appops",
+          "versionId": "e474df4c-8285-40e6-b622-d0f3db8ecbe9",
+          "target": {
+            "versionCode": 101,
+            "versionName": "1.0.1",
+            "sizeBytes": 8536,
+            "sha256": "3a55c943bd7d0a33efd2c724392ac0774c30450d01659cbb40f48ed2150b2557",
+            "signerSha256": "8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99",
+            "minSdk": 30,
+            "abis": []
+          },
+          "expectedInstalledVersionCode": null,
+          "expectedSignerSha256": null,
+          "status": "SUBMITTED",
+          "stopRequested": false,
+          "lastEventSeq": 2,
+          "createdAt": 1796804705403,
+          "updatedAt": 1796804705500
+        }
+      }
+    },
+    {
+      "route": "RECEIPT",
+      "status": 200,
+      "requestId": "3fd5e6b3-8c00-4d15-90c4-f41675df25e8",
+      "noStore": true,
+      "isJson": true,
+      "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+      "eventId": null,
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705506,
+        "task": {
+          "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+          "action": "INSTALL",
+          "appId": "602ace62-72af-443b-872c-6b734a00b96c",
+          "packageName": "com.example.appops",
+          "versionId": "e474df4c-8285-40e6-b622-d0f3db8ecbe9",
+          "target": {
+            "versionCode": 101,
+            "versionName": "1.0.1",
+            "sizeBytes": 8536,
+            "sha256": "3a55c943bd7d0a33efd2c724392ac0774c30450d01659cbb40f48ed2150b2557",
+            "signerSha256": "8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99",
+            "minSdk": 30,
+            "abis": []
+          },
+          "expectedInstalledVersionCode": null,
+          "expectedSignerSha256": null,
+          "status": "VERIFYING",
+          "stopRequested": false,
+          "lastEventSeq": 3,
+          "createdAt": 1796804705403,
+          "updatedAt": 1796804705506
+        }
+      }
+    },
+    {
+      "route": "RECEIPT",
+      "status": 200,
+      "requestId": "b01ac746-7956-4865-b1a4-acdfd4e6ae6b",
+      "noStore": true,
+      "isJson": true,
+      "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+      "eventId": null,
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705517,
+        "task": {
+          "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+          "action": "INSTALL",
+          "appId": "602ace62-72af-443b-872c-6b734a00b96c",
+          "packageName": "com.example.appops",
+          "versionId": "e474df4c-8285-40e6-b622-d0f3db8ecbe9",
+          "target": {
+            "versionCode": 101,
+            "versionName": "1.0.1",
+            "sizeBytes": 8536,
+            "sha256": "3a55c943bd7d0a33efd2c724392ac0774c30450d01659cbb40f48ed2150b2557",
+            "signerSha256": "8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99",
+            "minSdk": 30,
+            "abis": []
+          },
+          "expectedInstalledVersionCode": null,
+          "expectedSignerSha256": null,
+          "status": "SUCCEEDED",
+          "stopRequested": false,
+          "lastEventSeq": 4,
+          "createdAt": 1796804705403,
+          "updatedAt": 1796804705516
+        }
+      }
+    },
+    {
+      "route": "RECEIPT",
+      "status": 200,
+      "requestId": "514c16ba-9c85-420e-b37f-6b22b7f2eb30",
+      "noStore": true,
+      "isJson": true,
+      "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+      "eventId": null,
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705523,
+        "task": {
+          "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+          "action": "INSTALL",
+          "appId": "602ace62-72af-443b-872c-6b734a00b96c",
+          "packageName": "com.example.appops",
+          "versionId": "e474df4c-8285-40e6-b622-d0f3db8ecbe9",
+          "target": {
+            "versionCode": 101,
+            "versionName": "1.0.1",
+            "sizeBytes": 8536,
+            "sha256": "3a55c943bd7d0a33efd2c724392ac0774c30450d01659cbb40f48ed2150b2557",
+            "signerSha256": "8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99",
+            "minSdk": 30,
+            "abis": []
+          },
+          "expectedInstalledVersionCode": null,
+          "expectedSignerSha256": null,
+          "status": "SUCCEEDED",
+          "stopRequested": false,
+          "lastEventSeq": 4,
+          "createdAt": 1796804705403,
+          "updatedAt": 1796804705516
+        }
+      }
+    },
+    {
+      "route": "POLL",
+      "status": 200,
+      "requestId": "be1e74e7-ff4d-4f36-9093-74f9ad30330c",
+      "noStore": true,
+      "isJson": true,
+      "taskId": null,
+      "eventId": null,
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705539,
+        "appOpsEnabled": true,
+        "task": {
+          "taskId": "f184088c-a990-4ba7-b94c-56ad2c143cad",
+          "action": "UNINSTALL",
+          "appId": "602ace62-72af-443b-872c-6b734a00b96c",
+          "packageName": "com.example.appops",
+          "versionId": null,
+          "target": null,
+          "expectedInstalledVersionCode": 101,
+          "expectedSignerSha256": "8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99",
+          "status": "CLAIMED",
+          "stopRequested": false,
+          "lastEventSeq": 0,
+          "createdAt": 1796804705530,
+          "updatedAt": 1796804705538
+        }
+      }
+    },
+    {
+      "route": "RECEIPT",
+      "status": 200,
+      "requestId": "547748da-26e6-4407-b647-d55b12b43a44",
+      "noStore": true,
+      "isJson": true,
+      "taskId": "f184088c-a990-4ba7-b94c-56ad2c143cad",
+      "eventId": null,
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705547,
+        "task": {
+          "taskId": "f184088c-a990-4ba7-b94c-56ad2c143cad",
+          "action": "UNINSTALL",
+          "appId": "602ace62-72af-443b-872c-6b734a00b96c",
+          "packageName": "com.example.appops",
+          "versionId": null,
+          "target": null,
+          "expectedInstalledVersionCode": 101,
+          "expectedSignerSha256": "8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99",
+          "status": "READY",
+          "stopRequested": false,
+          "lastEventSeq": 1,
+          "createdAt": 1796804705530,
+          "updatedAt": 1796804705547
+        }
+      }
+    },
+    {
+      "route": "AUTHORIZE",
+      "status": 200,
+      "requestId": "66691f57-08cc-46e2-b5c9-db7822ddfb98",
+      "noStore": true,
+      "isJson": true,
+      "taskId": "f184088c-a990-4ba7-b94c-56ad2c143cad",
+      "eventId": "5c5e8980-1800-47e0-be96-cf64914fd1b6",
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705555,
+        "taskId": "f184088c-a990-4ba7-b94c-56ad2c143cad",
+        "eventId": "5c5e8980-1800-47e0-be96-cf64914fd1b6",
+        "expiresAt": 1796804765552
+      }
+    },
+    {
+      "route": "RECEIPT",
+      "status": 200,
+      "requestId": "e722029b-9607-4720-969f-b0b1d6248083",
+      "noStore": true,
+      "isJson": true,
+      "taskId": "f184088c-a990-4ba7-b94c-56ad2c143cad",
+      "eventId": null,
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705566,
+        "task": {
+          "taskId": "f184088c-a990-4ba7-b94c-56ad2c143cad",
+          "action": "UNINSTALL",
+          "appId": "602ace62-72af-443b-872c-6b734a00b96c",
+          "packageName": "com.example.appops",
+          "versionId": null,
+          "target": null,
+          "expectedInstalledVersionCode": 101,
+          "expectedSignerSha256": "8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99",
+          "status": "SUBMITTED",
+          "stopRequested": false,
+          "lastEventSeq": 2,
+          "createdAt": 1796804705530,
+          "updatedAt": 1796804705565
+        }
+      }
+    },
+    {
+      "route": "RECEIPT",
+      "status": 200,
+      "requestId": "6272878d-c697-4610-9760-90d5f12a954a",
+      "noStore": true,
+      "isJson": true,
+      "taskId": "f184088c-a990-4ba7-b94c-56ad2c143cad",
+      "eventId": null,
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705575,
+        "task": {
+          "taskId": "f184088c-a990-4ba7-b94c-56ad2c143cad",
+          "action": "UNINSTALL",
+          "appId": "602ace62-72af-443b-872c-6b734a00b96c",
+          "packageName": "com.example.appops",
+          "versionId": null,
+          "target": null,
+          "expectedInstalledVersionCode": 101,
+          "expectedSignerSha256": "8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99",
+          "status": "VERIFYING",
+          "stopRequested": false,
+          "lastEventSeq": 3,
+          "createdAt": 1796804705530,
+          "updatedAt": 1796804705575
+        }
+      }
+    },
+    {
+      "route": "RECEIPT",
+      "status": 200,
+      "requestId": "b899b1f8-295c-4547-9e9c-9e9bb183f3da",
+      "noStore": true,
+      "isJson": true,
+      "taskId": "f184088c-a990-4ba7-b94c-56ad2c143cad",
+      "eventId": null,
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705585,
+        "task": {
+          "taskId": "f184088c-a990-4ba7-b94c-56ad2c143cad",
+          "action": "UNINSTALL",
+          "appId": "602ace62-72af-443b-872c-6b734a00b96c",
+          "packageName": "com.example.appops",
+          "versionId": null,
+          "target": null,
+          "expectedInstalledVersionCode": 101,
+          "expectedSignerSha256": "8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99",
+          "status": "SUCCEEDED",
+          "stopRequested": false,
+          "lastEventSeq": 4,
+          "createdAt": 1796804705530,
+          "updatedAt": 1796804705584
+        }
+      }
+    },
+    {
+      "route": "TASK",
+      "status": 200,
+      "requestId": "be49b3e9-172a-46a2-ac4e-edaaf3484219",
+      "noStore": true,
+      "isJson": true,
+      "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+      "eventId": null,
+      "body": {
+        "deviceId": "9aed5648-451a-42dc-a827-47a412d8e1a2",
+        "environment": "TEST",
+        "serverTime": 1796804705598,
+        "task": {
+          "taskId": "869ed2f2-cc4b-42d3-9058-846985626d40",
+          "action": "INSTALL",
+          "appId": "602ace62-72af-443b-872c-6b734a00b96c",
+          "packageName": "com.example.appops",
+          "versionId": "e474df4c-8285-40e6-b622-d0f3db8ecbe9",
+          "target": {
+            "versionCode": 101,
+            "versionName": "1.0.1",
+            "sizeBytes": 8536,
+            "sha256": "3a55c943bd7d0a33efd2c724392ac0774c30450d01659cbb40f48ed2150b2557",
+            "signerSha256": "8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99",
+            "minSdk": 30,
+            "abis": []
+          },
+          "expectedInstalledVersionCode": null,
+          "expectedSignerSha256": null,
+          "status": "SUCCEEDED",
+          "stopRequested": false,
+          "lastEventSeq": 4,
+          "createdAt": 1796804705403,
+          "updatedAt": 1796804705516
+        }
+      }
+    }
+  ]
+}

@@ -128,6 +128,13 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - 不为了一个简单状态机引入通用框架；也不要为了“零依赖”重复实现成熟安全协议。
 - 第三方 SDK 必须有退出/失败路径，不能让 Launcher 基础 HOME 被外部服务拖死。
 
+### APP-OPS 客户端基础
+
+- APP-OPS 05 使用既有 DeviceHttpsClient、设备 Keystore、严格 JSON 投影与 AtomicFile journal（按环境、origin、设备、installationId 和凭证代际隔离）。AndroidX WorkManager 固定 2.10.2，兼容 compileSdk 35；周期唯一工作 >=15 分钟，前台 60 秒仅触发同一入口，网络约束和有限退避。没有第二套调度器。
+- 05 不消耗 execute permit、不安装/卸载、不自动激活真实运维。AppOpsScheduler 的 isolated activation 仅供专用 DEV 测试使用；后续 08 实现执行器后才按正式任务合同接入应用生命周期。不得直接在 TEST/PROD 启用孤立领取。
+- Android instrumentation：使用独立 localDevelopment APK（配置 JIANQU_TEST_API_BASE_URL=https://appops05-isolated.example.invalid），执行 IdentityInstrumentation 的 appOpsWrite/appOpsRead 两个阶段，中间 force-stop，使用同一随机 runId；appOpsSchedule 核对 WorkManager 唯一工作、环境隔离和取消。网络未验证时不放宽真实约束。仅在独立可恢复测试设备执行。
+- BCM wire 真相源仍是后端 Device API §9 及共享 contracts。JVM 测试资源 appops-contract-339c2ba.json 是后端合并树的隔离 SQLite/HTTP 测试实际响应，未含凭证或生产数据，不代表 Android 已与真实服务器完成实时联验。
+
 ## 9. 发布与版本
 
 历史公开发布物是 **Debug prerelease**，不再作为三环境交付入口。新构建的候选包与分发门禁见 [环境设计](runtime-environments.md#71-github-构建与交付)。已知限制：

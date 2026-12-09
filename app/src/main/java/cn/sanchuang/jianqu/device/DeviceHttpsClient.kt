@@ -220,6 +220,43 @@ internal class DeviceHttpsClient(private val binding: DeviceBinding) {
         return call
     }
 
+    /** Called only from the single app-ops worker, never the UI thread.
+     * All routes are closed over fixed paths and this credential's origin. */
+    fun appOps(credential: DeviceCredential, route: AppOpsWire.Route,
+               taskId: String? = null, payload: kotlinx.serialization.json.JsonObject? = null): AppOpsWire.Result {
+        val path = when (route) {
+            AppOpsWire.Route.CATALOG -> "/app-ops/catalog"
+            AppOpsWire.Route.POLL -> "/app-ops/poll"
+            AppOpsWire.Route.TASK, AppOpsWire.Route.AUTHORIZE, AppOpsWire.Route.RECEIPT -> {
+                require(taskId != null && parseDeviceUuid(taskId) != null)
+                "/app-ops/tasks/" + taskId + when(route) {
+                    AppOpsWire.Route.AUTHORIZE -> "/authorize"
+                    AppOpsWire.Route.RECEIPT -> "/receipts"
+                    else -> ""
+                }
+            }
+        }
+        // APP-OPS-05 is a non-executing slice. A future executor must add the
+        // explicit one-time permit consumption boundary before enabling authorize.
+        require(route != AppOpsWire.Route.AUTHORIZE)
+        val builder = authenticated(credential, path)
+        val body = when(route) {
+            AppOpsWire.Route.POLL -> OneShotJson(AppOpsWire.validatePoll(requireNotNull(payload)).toString().toByteArray(Charsets.UTF_8))
+            AppOpsWire.Route.RECEIPT -> OneShotJson(AppOpsWire.validateReceipt(requireNotNull(payload)).toString().toByteArray(Charsets.UTF_8))
+            else -> { require(payload == null); null }
+        }
+        return try {
+            val request = if(body == null) builder.get().build() else builder.post(body).build()
+            client.newCall(request).execute().use { r ->
+                val v = readResponse(r)
+                AppOpsWire.decode(credential, route, v.status, v.requestId, v.noStore, v.isJson,
+                    v.retryAfter, v.body, taskId)
+            }
+        } catch (_: IOException) { AppOpsWire.Result.Network }
+          catch (_: Exception) { AppOpsWire.Result.InvalidResponse }
+        finally { body?.clear() }
+    }
+
     fun close() {
         if (closed) return
         closed = true

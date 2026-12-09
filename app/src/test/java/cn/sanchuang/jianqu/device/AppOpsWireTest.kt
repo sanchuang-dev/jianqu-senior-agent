@@ -1,0 +1,135 @@
+package cn.sanchuang.jianqu.device
+
+import cn.sanchuang.jianqu.environment.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.UUID
+
+class AppOpsWireTest {
+    private val binding = DeviceBinding.from(EnvironmentPolicy(BuildIdentity.DEV,
+        "https://test.example.invalid", ""),RuntimeEnvironment.TEST)!!
+    private val id = UUID.randomUUID().toString()
+    private val requestId = UUID.randomUUID().toString()
+    private fun credential() = DeviceCredential.parse(binding,id,Base64.getUrlEncoder().withoutPadding()
+        .encodeToString(ByteArray(32).also { SecureRandom().nextBytes(it) }))!!
+    private val c = credential()
+    private val taskId = UUID.randomUUID().toString()
+    private val appId = UUID.randomUUID().toString()
+    private val versionId = UUID.randomUUID().toString()
+    private val digest = "a".repeat(64)
+    private fun task(status: String="CLAIMED", seq: Long=0, stop: Boolean=false) = AppOpsWire.parseObject(
+        """{"taskId":"$taskId","action":"INSTALL","appId":"$appId","packageName":"com.example.test","versionId":"$versionId","target":{"versionCode":101,"versionName":"1.0.1","sizeBytes":1024,"sha256":"$digest","signerSha256":"$digest","minSdk":30,"abis":[]},"expectedInstalledVersionCode":null,"expectedSignerSha256":null,"status":"$status","stopRequested":$stop,"lastEventSeq":$seq,"createdAt":100,"updatedAt":200}""")
+    private fun envelope(route: AppOpsWire.Route, t: JsonObject?=task()): JsonObject = buildJsonObject {
+        put("deviceId",id); put("environment","TEST"); put("serverTime",200)
+        when(route) {
+            AppOpsWire.Route.CATALOG -> put("apps",JsonArray(emptyList()))
+            AppOpsWire.Route.POLL -> { put("task",t ?: JsonNull); put("appOpsEnabled",true) }
+            else -> put("task",t ?: JsonNull)
+        }
+    }
+    private fun decode(route: AppOpsWire.Route, body: String, status: Int=200, noStore: Boolean=true, json: Boolean=true,
+                       retry: String?=null, task: String?=taskId, event: String?=null) =
+        AppOpsWire.decode(c,route,status,requestId,noStore,json,retry,body,task,event)
+
+    @Test fun strictEnvelopeAndNestedTask() {
+        val valid = envelope(AppOpsWire.Route.POLL).toString()
+        assertTrue(decode(AppOpsWire.Route.POLL,valid) is AppOpsWire.Result.Success)
+        assertTrue(decode(AppOpsWire.Route.POLL,envelope(AppOpsWire.Route.POLL,null).toString()) is AppOpsWire.Result.Success)
+        for (body in listOf(valid.replace("\"TEST\"","\"PROD\""),valid.replace(id,UUID.randomUUID().toString()),
+            valid.replace("\"versionCode\":101","\"versionCode\":\"101\""),valid.replace("\"versionCode\":101","\"versionCode\":2100000001"),
+            valid.replace("\"lastEventSeq\":0","\"lastEventSeq\":9007199254740992"),valid.replace("\"CLAIMED\"","\"EXECUTING\""),
+            valid.replace("\"stopRequested\":false","\"stopRequested\":\"false\""),valid.replace("\"target\":{","\"target\":{\"url\":\"https://evil.invalid\","),
+            valid.replace("\"expectedSignerSha256\":null","\"expectedSignerSha256\":\"$digest\""),
+            valid.replace("\"taskId\":","\"untrusted\":true,\"taskId\":"))) {
+            assertSame(AppOpsWire.Result.InvalidResponse,decode(AppOpsWire.Route.POLL,body))
+        }
+        assertSame(AppOpsWire.Result.InvalidResponse,decode(AppOpsWire.Route.TASK,envelope(AppOpsWire.Route.TASK).toString(),task=UUID.randomUUID().toString()))
+        assertSame(AppOpsWire.Result.InvalidResponse,decode(AppOpsWire.Route.POLL,valid,noStore=false))
+        assertSame(AppOpsWire.Result.InvalidResponse,decode(AppOpsWire.Route.POLL,valid,json=false))
+        assertSame(AppOpsWire.Result.InvalidResponse,decode(AppOpsWire.Route.POLL,valid,status=302))
+    }
+
+    @Test fun permitDecodeDoesNotAuthorizeTransport() {
+        val event = UUID.randomUUID().toString()
+        val body = """{"deviceId":"$id","environment":"TEST","serverTime":200,"taskId":"$taskId","eventId":"$event","expiresAt":60200}"""
+        assertTrue(decode(AppOpsWire.Route.AUTHORIZE,body,event=event) is AppOpsWire.Result.Success)
+        assertSame(AppOpsWire.Result.InvalidResponse,decode(AppOpsWire.Route.AUTHORIZE,body.replace("60200","60201"),event=event))
+        assertSame(AppOpsWire.Result.InvalidResponse,decode(AppOpsWire.Route.AUTHORIZE,body,event=UUID.randomUUID().toString()))
+        val client = DeviceHttpsClient(binding)
+        try {
+            try { client.appOps(c,AppOpsWire.Route.AUTHORIZE,taskId); fail("05 may not authorize") }
+            catch (_: IllegalArgumentException) {}
+        } finally { client.close() }
+    }
+
+    @Test fun forbiddenIsNotIdentityRevocation() {
+        fun error(code: String) = """{"error":{"code":"$code","message":"Rejected","requestId":"$requestId"}}"""
+        assertEquals(AppOpsWire.Result.Rejected("forbidden"),decode(AppOpsWire.Route.POLL,error("forbidden"),403))
+        assertEquals(AppOpsWire.Result.IdentityRejected(AdmissionRejection.REVOKED),decode(AppOpsWire.Route.POLL,error("device_credential_revoked"),403))
+        assertEquals(AppOpsWire.Result.Rejected("rate_limited",120),decode(AppOpsWire.Route.POLL,error("rate_limited"),429,retry="120"))
+        assertSame(AppOpsWire.Result.InvalidResponse,decode(AppOpsWire.Route.POLL,error("rate_limited"),429,retry="-1"))
+    }
+    private class MemoryStorage: AppOpsStorage {
+        var value: String? = null
+        override fun read() = value
+        override fun write(body: String) { value=body }
+        override fun clear() { value=null }
+    }
+    @Test fun journalDoesNotTransferTaskToRepairedCredential() {
+        val installation = UUID.randomUUID().toString()
+        val scope = appOpsScope(c,installation)
+        assertNotEquals(scope,appOpsScope(credential(),installation))
+        assertNotEquals(scope,appOpsScope(c,UUID.randomUUID().toString()))
+        val store = MemoryStorage()
+        val journal = AppOpsJournal(store,scope)
+        journal.accept(task())
+        val receipt = AppOpsJournal.event(1,"FAILED","NETWORK")
+        journal.stage(receipt)
+        val afterRestart = AppOpsJournal(store,scope)
+        assertEquals(receipt,afterRestart.load()!!.pendingReceipt)
+        assertFalse(store.value!!.contains(c.token))
+        try { AppOpsJournal(store,appOpsScope(credential(),installation)).load(); fail("cross credential") }
+        catch (_: IllegalArgumentException) {}
+        try { afterRestart.accept(task()); fail("pending lost") } catch (_: IllegalArgumentException) {}
+        try { afterRestart.acknowledge(task(seq=0)); fail("unacknowledged") } catch (_: IllegalArgumentException) {}
+        val done = afterRestart.acknowledge(task("FAILED",1))
+        assertNull(done.pendingReceipt)
+        afterRestart.retire()
+        assertNull(afterRestart.load())
+    }
+
+    @Test fun runnerReplaysOriginalEventAndIgnoresLateIdentityChange() {
+        val store = MemoryStorage()
+        val journal = AppOpsJournal(store,"scope")
+        journal.accept(task())
+        val receipt = AppOpsJournal.event(1,"FAILED","NETWORK")
+        journal.stage(receipt)
+        val calls = mutableListOf<AppOpsWire.Route>()
+        var current = true
+        var failNetwork = true
+        fun runner() = AppOpsRunner(AppOpsJournal(store,"scope"),{ current },{ route,_,body ->
+            calls.add(route)
+            if(route==AppOpsWire.Route.RECEIPT) {
+                assertEquals(receipt,body)
+                if(failNetwork) AppOpsWire.Result.Network
+                else AppOpsWire.Result.Success(envelope(route,task("FAILED",1)))
+            } else if(route==AppOpsWire.Route.CATALOG) AppOpsWire.Result.Success(envelope(route))
+            else AppOpsWire.Result.Success(envelope(route,null))
+        },{ buildJsonObject {} })
+        assertSame(AppOpsWire.Result.Network,runner().run())
+        assertEquals(receipt,journal.load()!!.pendingReceipt)
+        failNetwork=false
+        assertTrue(runner().run() is AppOpsWire.Result.Success)
+        assertNull(journal.load())
+        assertEquals(listOf(AppOpsWire.Route.RECEIPT,AppOpsWire.Route.RECEIPT,AppOpsWire.Route.CATALOG,AppOpsWire.Route.POLL),calls)
+        val late = AppOpsRunner(journal,{current},{ route,_,_ ->
+            current=false
+            AppOpsWire.Result.Success(envelope(route))
+        },{ error("must not poll") })
+        assertEquals(AppOpsWire.Result.Rejected("identity_changed"),late.run())
+        assertNull(journal.load())
+    }
+}
