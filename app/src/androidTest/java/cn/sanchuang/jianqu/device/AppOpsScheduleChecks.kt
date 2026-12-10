@@ -5,6 +5,8 @@ import android.os.SystemClock
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.work.WorkManager
+import androidx.work.WorkInfo
+import androidx.work.NetworkType
 import cn.sanchuang.jianqu.environment.*
 import java.security.KeyStore
 import java.security.SecureRandom
@@ -40,20 +42,25 @@ internal object AppOpsScheduleChecks {
             verify("unique immediate",works(immediate).count{!it.state.isFinished}<=1)
             val cm=context.getSystemService(ConnectivityManager::class.java)
             val validated=cm?.activeNetwork?.let{cm.getNetworkCapabilities(it)}?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)==true
-            if(validated) {
-                var ran=false
-                val deadline=SystemClock.elapsedRealtime()+20000
-                while(SystemClock.elapsedRealtime()<deadline) {
-                    if((works(periodic)+works(immediate)).any{it.runAttemptCount>0 || it.state.isFinished}) {ran=true;break}
-                    SystemClock.sleep(250)
+            // No direct runner fallback: even a non-VALIDATED network must
+            // reach the real worker and exercise the bounded HTTPS retry path.
+            val deadline=SystemClock.elapsedRealtime()+40000
+            var retried=false
+            while(SystemClock.elapsedRealtime()<deadline) {
+                val infos=works(periodic)+works(immediate)
+                verify("single unique chain",works(periodic).count{!it.state.isFinished}==1 &&
+                    works(immediate).count{!it.state.isFinished}<=1)
+                verify("no internet validation constraint",infos.all{
+                    it.constraints.requiredNetworkType==NetworkType.NOT_REQUIRED
+                })
+                if(infos.any{it.runAttemptCount==1 && it.state==WorkInfo.State.ENQUEUED}) {
+                    retried=true
+                    break
                 }
-                verify("real WorkManager executed isolated worker",ran)
-            } else {
-                // The emulator has no validated internet; keep the real network constraint.
-                // Exercise the same runner directly only on this isolated, reserved domain.
-                val result=AppOpsScheduler.run(context,scope){false}
-                verify("unvalidated network runner fails closed",result !is AppOpsWire.Result.Success)
+                SystemClock.sleep(250)
             }
+            verify("actual worker reached HTTPS failure and scheduled bounded retry; validated=$validated",retried)
+            android.util.Log.i("AppOpsScheduleCheck","REAL_WORKER_RETRY_PASS validated=$validated")
             verify("no synthetic task from network failure",AppOpsJournal(AtomicAppOpsStorage(context,scope),scope).load()==null)
             verify("environment changed",selection.edit().putString("selection","MOCK").commit())
             verify("wrong environment refuses new scheduling",AppOpsScheduler.enableIsolated(context)==null)

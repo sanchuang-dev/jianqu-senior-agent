@@ -17,7 +17,10 @@ internal object AppOpsScheduler {
     private const val SCOPE = "scope"
     private const val CONTROL = "app_ops_isolated_test"
     private val lock = ReentrantLock()
-    private val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+    // Android's CONNECTED constraint also requires system internet validation
+    // on modern Android. BCM may be reachable without that validation.
+    // The existing bounded HTTPS cycle and worker backoff own connectivity.
+    private val constraints = Constraints.NONE
     private fun control(context: Context) = context.getSharedPreferences(CONTROL,Context.MODE_PRIVATE)
     private fun identity(context: Context): Pair<KeystoreDeviceIdentity,String>? {
         val policy = BuildEnvironment.policy
