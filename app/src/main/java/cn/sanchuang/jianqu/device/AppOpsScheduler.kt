@@ -10,9 +10,8 @@ import cn.sanchuang.jianqu.environment.RuntimeEnvironment
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
-/** 05 cannot activate consumption on deployed devices: no executor exists yet.
- * Only a DEV build with explicit isolated TEST enrollment can exercise this entry.
- * The next slice must explicitly connect the lifecycle and real executor. */
+/** One schedule per current credential generation. DEV remains explicit isolated TEST;
+ * formal TEST/PROD builds use their locked environment and server-side task authority. */
 internal object AppOpsScheduler {
     private const val SCOPE = "scope"
     private const val CONTROL = "app_ops_isolated_test"
@@ -24,10 +23,17 @@ internal object AppOpsScheduler {
     private fun control(context: Context) = context.getSharedPreferences(CONTROL,Context.MODE_PRIVATE)
     private fun identity(context: Context): Pair<KeystoreDeviceIdentity,String>? {
         val policy = BuildEnvironment.policy
-        if(policy.identity != BuildIdentity.DEV) return null
-        val selection = context.getSharedPreferences("business_environment",Context.MODE_PRIVATE)
-        if(selection.getString("selection",null) != RuntimeEnvironment.TEST.name) return null
-        val binding = DeviceBinding.from(policy,RuntimeEnvironment.TEST) ?: return null
+        val environment = when(policy.identity) {
+            BuildIdentity.DEV -> {
+                val selection=context.getSharedPreferences("business_environment",Context.MODE_PRIVATE)
+                if(selection.getString("selection",null)!=RuntimeEnvironment.TEST.name) return null
+                RuntimeEnvironment.TEST
+            }
+            BuildIdentity.TEST -> RuntimeEnvironment.TEST
+            BuildIdentity.PROD -> RuntimeEnvironment.PROD
+            BuildIdentity.PREVIEW -> return null
+        }
+        val binding = DeviceBinding.from(policy,environment) ?: return null
         val store = KeystoreDeviceIdentity(context,binding)
         val c = (store.credential() as? CredentialRead.Present)?.credential ?: return null
         val installation = store.installationId() ?: return null
@@ -37,20 +43,34 @@ internal object AppOpsScheduler {
     private fun immediateName(scope: String) = "jianqu-appops-now-$scope"
     private fun input(scope: String) = workDataOf(SCOPE to scope)
 
-    /** No application or exported component calls this in 05. For isolated instrumentation only. */
-    fun enableIsolated(context: Context): String? {
-        val (_,scope) = identity(context) ?: return null
+    /** Only isolated DEV instrumentation can opt into execution in DEV. */
+    fun enableIsolated(context: Context, execution: Boolean=false): String? {
+        if(BuildEnvironment.policy.identity!=BuildIdentity.DEV) return null
+        return enable(context,execution)
+    }
+    /** Called from the existing foreground admission lifecycle, not another scheduler. */
+    fun enableFormal(context: Context): String? {
+        if(BuildEnvironment.policy.identity !in setOf(BuildIdentity.TEST,BuildIdentity.PROD)) return null
+        return enable(context,true)
+    }
+    private fun enable(context: Context, execution: Boolean): String? {
+        val (_,scope) = identity(context) ?: run {
+            control(context).getString(SCOPE,null)?.let { disable(context,it) }
+            return null
+        }
         val previous = control(context).getString(SCOPE,null)
+
         if(previous != null && previous != scope) disable(context,previous)
-        check(control(context).edit().putString(SCOPE,scope).commit())
+        check(control(context).edit().putString(SCOPE,scope).putBoolean("execute-$scope",execution).commit())
         val work = PeriodicWorkRequestBuilder<AppOpsWorker>(15,TimeUnit.MINUTES)
             .setInputData(input(scope)).setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,60,TimeUnit.SECONDS).build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(periodicName(scope),ExistingPeriodicWorkPolicy.KEEP,work)
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(periodicName(scope),ExistingPeriodicWorkPolicy.UPDATE,work)
+
         return scope
     }
     fun disable(context: Context, scope: String) {
-        if(control(context).getString(SCOPE,null) == scope) check(control(context).edit().remove(SCOPE).commit())
+        if(control(context).getString(SCOPE,null) == scope) check(control(context).edit().remove(SCOPE).remove("execute-$scope").commit())
         WorkManager.getInstance(context).cancelUniqueWork(periodicName(scope))
         WorkManager.getInstance(context).cancelUniqueWork(immediateName(scope))
     }
@@ -75,8 +95,12 @@ internal object AppOpsScheduler {
             val journal = AppOpsJournal(AtomicAppOpsStorage(context,scope),scope)
             val client = DeviceHttpsClient(store.binding)
             val result = try {
+                val executor=if(prefs.getBoolean("execute-$scope",false))
+                    AppOpsExecutor(context,scope,journal,client,credential){ current() && prefs.getBoolean("execute-$scope",false) } else null
                 AppOpsRunner(journal,::current,{ route,id,body -> client.appOps(credential,route,id,body) },
-                    { names -> AppOpsObservations.poll(context,names) }).run()
+                    { names -> AppOpsObservations.poll(context,names) },
+                    execute=executor?.let { it::advance },
+                    retire=executor?.let { it::retire }).run()
             } finally { client.close() }
             if(current()) {
                 if(result is AppOpsWire.Result.IdentityRejected) {

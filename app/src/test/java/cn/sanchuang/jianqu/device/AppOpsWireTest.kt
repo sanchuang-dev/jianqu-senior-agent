@@ -101,6 +101,31 @@ class AppOpsWireTest {
         assertNull(afterRestart.load())
     }
 
+    @Test fun durableNativeSessionAndIntentNeverResetOnRefresh() {
+        val store=MemoryStorage()
+        val journal=AppOpsJournal(store,"scope")
+        journal.accept(task("DOWNLOADING"))
+        repeat(3) { journal.beginDownload() }
+        assertThrows(IllegalArgumentException::class.java) { journal.beginDownload() }
+        journal.accept(task("READY",2))
+        journal.prepareSession(17)
+        assertThrows(IllegalArgumentException::class.java) { journal.prepareSession(18) }
+        journal.accept(task("AUTHORIZED",2))
+        journal.markSubmitIntent()
+        val restarted=AppOpsJournal(store,"scope")
+        assertTrue(restarted.load()!!.submitIntent)
+        assertEquals(17,restarted.load()!!.sessionId)
+        assertEquals(3,restarted.load()!!.downloadAttempts)
+        assertThrows(IllegalArgumentException::class.java) { restarted.clearPreparedSession() }
+        assertThrows(IllegalArgumentException::class.java) { restarted.markSubmitIntent() }
+        val event=AppOpsJournal.event(3,"SUBMITTED",null,sessionId=17)
+        restarted.stage(event)
+        assertEquals(event,AppOpsJournal(store,"scope").load()!!.pendingReceipt)
+        restarted.acknowledge(task("SUBMITTED",3))
+        assertEquals(17,restarted.load()!!.sessionId)
+        assertTrue(restarted.load()!!.submitIntent)
+    }
+
     @Test fun runnerReplaysOriginalEventAndIgnoresLateIdentityChange() {
         val store = MemoryStorage()
         val journal = AppOpsJournal(store,"scope")

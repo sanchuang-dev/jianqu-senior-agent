@@ -59,6 +59,11 @@ class IdentityInstrumentation : Instrumentation() {
             val controlName = "identity_instrumentation_$id"
             val control = targetContext.getSharedPreferences(controlName, Context.MODE_PRIVATE)
             val scopes = listOf(pending, saved, other, partial)
+            if (arguments.getString("phase") in setOf("appOpsNativePrepare","appOpsNativeNoOwner")) {
+                AppOpsNativeChecks.run(targetContext,arguments.getString("phase")=="appOpsNativePrepare",::verify)
+                finish(Activity.RESULT_OK,Bundle().apply { putString("stream","APP_OPS_NATIVE_PASS") })
+                return
+            }
             if (arguments.getString("phase") == "appOpsArchive") {
                 AppOpsArchiveChecks.run(targetContext,::verify)
                 finish(Activity.RESULT_OK, Bundle().apply { putString("stream","APP_OPS_ARCHIVE_PASS") })
