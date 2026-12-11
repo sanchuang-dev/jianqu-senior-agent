@@ -21,28 +21,7 @@ internal object AppOpsObservations {
             put("abis",JsonArray(Build.SUPPORTED_ABIS.distinct().take(16).map(::JsonPrimitive)))
             put("owner",dpm?.isDeviceOwnerApp(context.packageName) == true)
             put("home",resolved?.activityInfo?.packageName == context.packageName)
-            put("observations",JsonArray(names.distinct().take(100).map { observation(pm,it) }))
+            put("observations",JsonArray(names.distinct().take(100).map { AppOpsPackageInspector.inspect(context,it).observation() }))
         })
-    }
-    private fun observation(pm: PackageManager, name: String): JsonObject {
-        var version: Long? = null
-        var signer: String? = null
-        try {
-            val info = pm.getPackageInfo(name,PackageManager.GET_SIGNING_CERTIFICATES)
-            val signature = info.signingInfo?.apkContentsSigners?.singleOrNull()
-            if(signature != null && info.longVersionCode > 0) {
-                signer = MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
-                    .joinToString("") { "%02x".format(it.toInt() and 255) }
-                version = info.longVersionCode
-            }
-        } catch (_: PackageManager.NameNotFoundException) {
-            // Android package visibility can hide installed packages. Do not infer ABSENT.
-        } catch (_: SecurityException) { /* UNKNOWN */ }
-        return buildJsonObject {
-            put("packageName",name); put("state",if(version != null && signer != null) "INSTALLED" else "UNKNOWN")
-            put("versionCode",version?.let(::JsonPrimitive) ?: JsonNull)
-            put("signerSha256",signer?.let(::JsonPrimitive) ?: JsonNull)
-            put("observedAt",System.currentTimeMillis())
-        }
     }
 }

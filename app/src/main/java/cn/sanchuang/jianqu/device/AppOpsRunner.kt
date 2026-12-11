@@ -3,12 +3,14 @@ package cn.sanchuang.jianqu.device
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
-/** One bounded network cycle. No installation, system session creation or permit request. */
+/** One bounded network cycle; delegates execution only to the explicit scoped executor. */
 internal class AppOpsRunner(
     private val journal: AppOpsJournal,
     private val stillCurrent: () -> Boolean,
     private val request: (AppOpsWire.Route, String?, JsonObject?) -> AppOpsWire.Result,
-    private val pollBody: (List<String>) -> JsonObject
+    private val pollBody: (List<String>) -> JsonObject,
+    private val execute: (() -> AppOpsWire.Result?)? = null,
+    private val retire: ((AppOpsRecord) -> Unit)? = null
 ) {
     private class Stopped(val result: AppOpsWire.Result): RuntimeException()
     private fun call(route: AppOpsWire.Route, id: String? = null, body: JsonObject? = null): JsonObject {
@@ -32,6 +34,7 @@ internal class AppOpsRunner(
                     record = journal.accept(requireNotNull(AppOpsWire.task(call(AppOpsWire.Route.TASK,id))))
                 }
                 if(AppOpsWire.status(record.task) in AppOpsWire.terminal) {
+                    retire?.invoke(record)
                     journal.retire()
                     record = null
                 }
@@ -44,6 +47,10 @@ internal class AppOpsRunner(
             val task = AppOpsWire.task(poll)
             if(task != null) {
                 journal.accept(task)
+            }
+            if(task!=null || journal.load()!=null) {
+                val outcome=execute?.invoke()
+                if(outcome!=null) return outcome
             }
             AppOpsWire.Result.Success(poll)
         } catch(e: Stopped) { e.result }
