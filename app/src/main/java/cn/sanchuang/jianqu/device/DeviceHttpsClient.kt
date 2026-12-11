@@ -220,6 +220,124 @@ internal class DeviceHttpsClient(private val binding: DeviceBinding) {
         return call
     }
 
+    /** Called only from the single app-ops worker, never the UI thread.
+     * All routes are closed over fixed paths and this credential's origin. */
+    fun appOps(credential: DeviceCredential, route: AppOpsWire.Route,
+               taskId: String? = null, payload: kotlinx.serialization.json.JsonObject? = null): AppOpsWire.Result {
+        require(route != AppOpsWire.Route.AUTHORIZE)
+        return performAppOps(credential,route,taskId,payload)
+    }
+
+    private fun performAppOps(credential: DeviceCredential, route: AppOpsWire.Route,
+                              taskId: String?, payload: kotlinx.serialization.json.JsonObject?): AppOpsWire.Result {
+        val path = when (route) {
+            AppOpsWire.Route.CATALOG -> "/app-ops/catalog"
+            AppOpsWire.Route.POLL -> "/app-ops/poll"
+            AppOpsWire.Route.TASK, AppOpsWire.Route.AUTHORIZE, AppOpsWire.Route.RECEIPT -> {
+                require(taskId != null && parseDeviceUuid(taskId) != null)
+                "/app-ops/tasks/" + taskId + when(route) {
+                    AppOpsWire.Route.AUTHORIZE -> "/authorize"
+                    AppOpsWire.Route.RECEIPT -> "/receipts"
+                    else -> ""
+                }
+            }
+        }
+
+        val builder = authenticated(credential, path)
+        val body = when(route) {
+            AppOpsWire.Route.POLL -> OneShotJson(AppOpsWire.validatePoll(requireNotNull(payload)).toString().toByteArray(Charsets.UTF_8))
+            AppOpsWire.Route.RECEIPT -> OneShotJson(AppOpsWire.validateReceipt(requireNotNull(payload)).toString().toByteArray(Charsets.UTF_8))
+            AppOpsWire.Route.AUTHORIZE -> OneShotJson(requireNotNull(payload).toString().toByteArray(Charsets.UTF_8))
+            else -> { require(payload == null); null }
+        }
+        return try {
+            val request = if(body == null) builder.get().build() else builder.post(body).build()
+            client.newCall(request).execute().use { r ->
+                val v = readResponse(r)
+                AppOpsWire.decode(credential, route, v.status, v.requestId, v.noStore, v.isJson,
+                    v.retryAfter, v.body, taskId, if(route == AppOpsWire.Route.AUTHORIZE) payload?.get("eventId")?.toString()?.trim('"') else null)
+            }
+        } catch (_: IOException) { AppOpsWire.Result.Network }
+          catch (_: Exception) { AppOpsWire.Result.InvalidResponse }
+        finally { body?.clear() }
+    }
+
+    /** Dedicated executor boundary; generic polling cannot acquire a permit. */
+    fun authorizeAppOps(credential: DeviceCredential, task: kotlinx.serialization.json.JsonObject,
+                        current: () -> Boolean): AppOpsAuthorization {
+        val payload = AppOpsPermit.request(task)
+        if(!current()) return AppOpsAuthorization.Rejected(AppOpsWire.Result.Rejected("identity_changed"))
+        val started = android.os.SystemClock.elapsedRealtime()
+        val result = performAppOps(credential,AppOpsWire.Route.AUTHORIZE,AppOpsWire.taskId(task),payload)
+        if(!current()) return AppOpsAuthorization.Rejected(AppOpsWire.Result.Rejected("identity_changed"))
+        if(result !is AppOpsWire.Result.Success) return AppOpsAuthorization.Rejected(result)
+        val permit = AppOpsPermit.from(task,payload,result.body,started,android.os.SystemClock.elapsedRealtime())
+            ?: return AppOpsAuthorization.Rejected(AppOpsWire.Result.Rejected("permit_expired"))
+        return AppOpsAuthorization.Granted(permit)
+    }
+
+    /** Download only the current, already validated task's approved APK.
+     * Caller owns the private verified file after success; all failed paths delete it. */
+    fun downloadAppOpsApk(credential: DeviceCredential, context: android.content.Context, scope: String,
+                          task: kotlinx.serialization.json.JsonObject, current: () -> Boolean): AppOpsDownloadResult {
+        val target = AppOpsApkTarget.from(task)
+        require(credential.binding == binding)
+        require(AppOpsWire.status(task) in setOf("CLAIMED","DOWNLOADING","READY"))
+        if (target.packageName == context.packageName) return AppOpsDownloadResult.Rejected("INVALID_APK")
+        if (!current()) return AppOpsDownloadResult.Rejected("STOP_REQUESTED")
+        var file: java.io.File? = null
+        var verified = false
+
+        return try {
+            file = AppOpsApkFiles(context,scope).temporary(target)
+            val downloadClient = client.newBuilder().callTimeout(15,TimeUnit.MINUTES).build()
+            val request = authenticated(credential,"/app-ops/tasks/"+target.taskId+"/apk")
+                .header("Accept","application/vnd.android.package-archive")
+                .header("Accept-Encoding","identity").get().build()
+            downloadClient.newCall(request).execute().use { response ->
+                if (response.code != 200) {
+                    val w = readResponse(response)
+                    return AppOpsDownloadResult.WireFailure(AppOpsWire.decode(credential,AppOpsWire.Route.TASK,
+                        w.status,w.requestId,w.noStore,w.isJson,w.retryAfter,w.body,target.taskId))
+                }
+                val body = response.body ?: throw AppOpsApkRejected("INVALID_APK")
+                if (!response.cacheControl.noStore ||
+                    response.headers.values("Content-Length").singleOrNull()?.toLongOrNull() != target.sizeBytes ||
+                    body.contentLength() != target.sizeBytes ||
+                    body.contentType()?.toString() != "application/vnd.android.package-archive" ||
+                    response.header("Content-Encoding")?.let { !it.equals("identity",true) } == true)
+                    throw AppOpsApkRejected("INVALID_APK")
+                val out = try { java.io.FileOutputStream(file) }
+                    catch (_: IOException) { throw AppOpsApkRejected("SYSTEM_FAILURE") }
+                out.use {
+                    val sink = object : java.io.OutputStream() {
+                        override fun write(b: Int) {
+                            try { out.write(b) } catch (_: IOException) { throw AppOpsApkRejected("SYSTEM_FAILURE") }
+                        }
+                        override fun write(b: ByteArray, offset: Int, length: Int) {
+                            try { out.write(b,offset,length) } catch (_: IOException) { throw AppOpsApkRejected("SYSTEM_FAILURE") }
+                        }
+                    }
+                    AppOpsApkBytes.copyVerified(body.byteStream(),sink,target.sizeBytes,target.sha256,current)
+                    try { out.fd.sync() } catch (_: IOException) { throw AppOpsApkRejected("SYSTEM_FAILURE") }
+                }
+            }
+            AppOpsArchive.verify(context,file,target)
+            if (!current()) throw AppOpsApkRejected("STOP_REQUESTED")
+            verified = true
+            AppOpsDownloadResult.Verified(file,target)
+        } catch (e: AppOpsApkRejected) {
+            AppOpsDownloadResult.Rejected(e.reason)
+        } catch (_: IOException) {
+            // I/O errors are not proof of an invalid signature or a successful download.
+            AppOpsDownloadResult.Rejected("NETWORK")
+        } catch (_: Exception) {
+            AppOpsDownloadResult.Rejected("INVALID_APK")
+        } finally {
+            if (!verified) file?.delete()
+        }
+    }
+
     fun close() {
         if (closed) return
         closed = true
