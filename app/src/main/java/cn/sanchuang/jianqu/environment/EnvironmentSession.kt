@@ -3,6 +3,8 @@ package cn.sanchuang.jianqu.environment
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import cn.sanchuang.jianqu.device.AppOpsForeground
+import cn.sanchuang.jianqu.device.AppOpsScheduler
 import cn.sanchuang.jianqu.admission.CheckoutPhase
 import cn.sanchuang.jianqu.admission.busy
 import cn.sanchuang.jianqu.admission.DeviceAccess
@@ -26,6 +28,26 @@ internal class EnvironmentSession private constructor(context: Context) {
         private set
 
     private var visibilityEpoch = 0L
+    private var appOpsScope: String? = null
+    private var appOpsForeground: AppOpsForeground? = null
+
+    private fun syncAppOps() {
+        // No change to DEV/PREVIEW or lease/admission results.
+        if(policy.identity !in setOf(BuildIdentity.TEST,BuildIdentity.PROD)) return
+        try {
+            val scope=AppOpsScheduler.enableFormal(app)
+            if(scope!=appOpsScope) {
+                appOpsForeground?.stop()
+                appOpsForeground=scope?.let { AppOpsForeground(app,it) }
+                appOpsScope=scope
+            }
+            appOpsForeground?.start()
+        } catch(e: Exception) {
+            // Maintenance failure must not block HOME, rental or SOS.
+            appOpsForeground?.stop()
+            android.util.Log.w("JianquAppOps","Maintenance schedule unavailable: "+e.javaClass.simpleName)
+        }
+    }
 
     fun current(): DeviceAccess = services.current()
 
@@ -33,11 +55,18 @@ internal class EnvironmentSession private constructor(context: Context) {
         val source = services
         val epoch = generation
         val visible = ++visibilityEpoch
-        source.foreground { if (services === source && generation == epoch && visibilityEpoch == visible) changed() }
+        syncAppOps()
+        source.foreground {
+            if (services === source && generation == epoch && visibilityEpoch == visible) {
+                syncAppOps()
+                changed()
+            }
+        }
     }
 
     fun background() {
         visibilityEpoch++
+        appOpsForeground?.stop()
         services.background()
     }
 
@@ -70,7 +99,7 @@ internal class EnvironmentSession private constructor(context: Context) {
         val source = services
         fun owns() = generation == epoch && services === source && visibilityEpoch == visible
         main.post {
-            if (owns()) source.requestRefresh { if (owns()) delivered() }
+            if (owns()) source.requestRefresh { if (owns()) { syncAppOps(); delivered() } }
         }
     }
 

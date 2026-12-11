@@ -131,7 +131,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ### APP-OPS 客户端基础
 
 - APP-OPS 05 使用既有 DeviceHttpsClient、设备 Keystore、严格 JSON 投影与 AtomicFile journal（按环境、origin、设备、installationId 和凭证代际隔离）。AndroidX WorkManager 固定 2.10.2，兼容 compileSdk 35；周期唯一工作 >=15 分钟，前台 60 秒仅触发同一入口，不依赖 Android INTERNET VALIDATED，实际 BCM HTTPS 请求与有限退避判断业务可达性。没有第二套调度器。
-- 05 不消耗 execute permit、不安装/卸载、不自动激活真实运维。AppOpsScheduler 的 isolated activation 仅供专用 DEV 测试使用；后续 08 实现执行器后才按正式任务合同接入应用生命周期。不得直接在 TEST/PROD 启用孤立领取。
+- APP-OPS 08 接入同一调度入口：固定 TEST/PROD build 在已有 EnvironmentSession 前台生命周期与配对状态同步时启用；DEV 仅专用隔离 TEST instrumentation 显式启用，MOCK/PREVIEW 不执行。服务器授权仍为必要条件，非 Owner 普通设备目前明确返回 PERMISSION_REQUIRED，不绕过原生确认，SELF_UPDATE 留 09。
+- 使用官方设备管理所需 QUERY_ALL_PACKAGES（仅对动态任务/目录包名做 PackageManager 点查，不采集全量清单）；静态 queries 不能可靠证明无入口 APK 不存在，因此仅在 manifest 对该项 lint 规则局部说明豁免，不关闭全局 lint。DeviceAdminReceiver 不声明额外管理策略，不自动授予 Owner；REQUEST_INSTALL_PACKAGES/REQUEST_DELETE_PACKAGES 不替代系统授权。
+- 使用真实 BCM 固定 APK 路径、私有临时文件、校验和系统 session；持久化 session 与提交意图，进程内一次性许可，不重提不确定操作。系统回调仅记录证据，最终结果由实际包状态核对；本地受管来源须核对版本、签名、安装来源与安装/更新时间。
 - Android instrumentation：使用独立 localDevelopment APK（配置 JIANQU_TEST_API_BASE_URL=https://appops05-isolated.example.invalid），执行 IdentityInstrumentation 的 appOpsWrite/appOpsRead 两个阶段，中间 force-stop，使用同一随机 runId；appOpsSchedule 核对 WorkManager 唯一工作、环境隔离和取消。网络未验证时仍须验证真实 worker 执行和 HTTPS 失败后的退避，不得用直接调用 runner 替代。仅在独立可恢复测试设备执行。
 - BCM wire 真相源仍是后端 Device API §9 及共享 contracts。JVM 测试资源 appops-contract-339c2ba.json 是后端合并树的隔离 SQLite/HTTP 测试实际响应，未含凭证或生产数据，不代表 Android 已与真实服务器完成实时联验。
 
