@@ -2,7 +2,6 @@ package cn.sanchuang.jianqu.device
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.StatFs
 import kotlinx.serialization.json.*
@@ -90,7 +89,7 @@ internal object AppOpsArchive {
             target.abis.isNotEmpty() && target.abis.none { it in Build.SUPPORTED_ABIS })
             throw AppOpsApkRejected("INCOMPATIBLE")
         if (file.length() != target.sizeBytes) throw AppOpsApkRejected("INVALID_APK")
-        val info = context.packageManager.getPackageArchiveInfo(file.absolutePath,PackageManager.GET_SIGNING_CERTIFICATES)
+        val info = context.packageManager.getPackageArchiveInfo(file.absolutePath,0)
             ?: throw AppOpsApkRejected("INVALID_APK")
         val app = info.applicationInfo ?: throw AppOpsApkRejected("INVALID_APK")
         if (info.packageName != target.packageName || info.packageName == context.packageName ||
@@ -98,16 +97,14 @@ internal object AppOpsArchive {
         if (app.flags and ApplicationInfo.FLAG_TEST_ONLY != 0 ||
             !info.splitNames.isNullOrEmpty() || app.minSdkVersion != target.minSdk)
             throw AppOpsApkRejected("INVALID_APK")
-        val signing = info.signingInfo ?: throw AppOpsApkRejected("SIGNATURE_MISMATCH")
-        val signer = signing.apkContentsSigners.singleOrNull()
-            ?: throw AppOpsApkRejected("SIGNATURE_MISMATCH")
-        if (signing.hasMultipleSigners() || (signing.signingCertificateHistory?.size ?: 0) != 1)
-            throw AppOpsApkRejected("SIGNATURE_MISMATCH")
-        val digest = with(AppOpsApkBytes) { MessageDigest.getInstance("SHA-256").digest(signer.toByteArray()).toHex() }
-        if (digest != target.signerSha256) throw AppOpsApkRejected("SIGNATURE_MISMATCH")
         val abis = try {
             ZipFile(file).use { zip ->
                 if (zip.getEntry("AndroidManifest.xml") == null) throw AppOpsApkRejected("INVALID_APK")
+                // The platform rejects a package declaring code when the base DEX is missing.
+                if(app.flags and ApplicationInfo.FLAG_HAS_CODE != 0) {
+                    val dex=zip.getEntry("classes.dex")
+                    if(dex==null || dex.isDirectory || dex.size<=0) throw AppOpsApkRejected("INVALID_APK")
+                }
                 zip.entries().asSequence().filter { !it.isDirectory && it.name.startsWith("lib/") && it.name.endsWith(".so") }
                     .map { it.name.split('/').also { parts -> if(parts.size != 3) throw AppOpsApkRejected("INVALID_APK") }[1] }
                     .toSet()

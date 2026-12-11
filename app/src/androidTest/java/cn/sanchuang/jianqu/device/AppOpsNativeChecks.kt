@@ -16,12 +16,12 @@ internal object AppOpsNativeChecks {
         verify("actual owner state",native.owner()==ownerExpected)
         verify("own package protected",native.inspect(context.packageName).protected)
         verify("system package protected",native.inspect("android").protected)
-        verify("fixture conclusively absent",native.inspect("com.example.appops").state=="ABSENT")
+        verify("fixture conclusively absent",native.inspect("com.example.appops08").state=="ABSENT")
         if(!ownerExpected) return
-        val target=AppOpsApkTarget("00000000-0000-4000-8000-000000000011","com.example.appops",101,"1.0.1",8536,
-            "3a55c943bd7d0a33efd2c724392ac0774c30450d01659cbb40f48ed2150b2557",
-            "8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99",30,emptySet())
-        val task=AppOpsWire.parseObject("""{"taskId":"${target.taskId}","action":"INSTALL","appId":"00000000-0000-4000-8000-000000000012","packageName":"${target.packageName}","versionId":"00000000-0000-4000-8000-000000000013","target":{"versionCode":101,"versionName":"1.0.1","sizeBytes":8536,"sha256":"${target.sha256}","signerSha256":"${target.signerSha256}","minSdk":30,"abis":[]},"expectedInstalledVersionCode":null,"expectedSignerSha256":null,"status":"READY","stopRequested":false,"lastEventSeq":2,"createdAt":100,"updatedAt":200}""")
+        val target=AppOpsApkTarget("00000000-0000-4000-8000-000000000011","com.example.appops08",101,"1.0.1",8538,
+            "7223b906fe8d356e3718c059ef52afa8beb9fae42177c32359849ddf5cc984cb",
+            "221248e20a09302f3230fe02895cf1ddc7266f8826d4d25a2bbc3d40bb930ccc",30,emptySet())
+        val task=AppOpsWire.parseObject("""{"taskId":"${target.taskId}","action":"INSTALL","appId":"00000000-0000-4000-8000-000000000012","packageName":"${target.packageName}","versionId":"00000000-0000-4000-8000-000000000013","target":{"versionCode":101,"versionName":"1.0.1","sizeBytes":8538,"sha256":"${target.sha256}","signerSha256":"${target.signerSha256}","minSdk":30,"abis":[]},"expectedInstalledVersionCode":null,"expectedSignerSha256":null,"status":"READY","stopRequested":false,"lastEventSeq":2,"createdAt":100,"updatedAt":200}""")
         val fixture=File(context.noBackupFilesDir,"appops08-fixture.apk")
         val journal=AppOpsJournal(AtomicAppOpsStorage(context,scope),scope)
         verify("fresh isolated journal",journal.load()==null)

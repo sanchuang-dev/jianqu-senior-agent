@@ -39,11 +39,11 @@ internal class AppOpsExecutor(
     private fun observation(task: JsonObject)=native.inspect(AppOpsWire.packageOf(task))
     private fun action(task: JsonObject)=task.getValue("action").jsonPrimitive.content
     private fun stopped(task: JsonObject)=task.getValue("stopRequested").jsonPrimitive.boolean
-    private fun expected(task: JsonObject, p: AppOpsPackage): Boolean =
+    private fun expected(task: JsonObject, p: AppOpsPackage, systemSuccess: Boolean = false): Boolean =
         if(action(task)=="UNINSTALL") p.state=="ABSENT"
-        else AppOpsApkTarget.from(task).let { p.matches(it.versionCode,it.signerSha256) }
+        else AppOpsApkTarget.from(task).let { p.state=="INSTALLED" && !p.protected && p.version==it.versionCode && p.signer!=null && (systemSuccess || p.signer==it.signerSha256) }
 
-    /** Reject unknown, system/home/Launcher, wrong signing or unsafe version before a permit. */
+    /** Reject unknown or protected packages and invalid task transitions before a permit. */
     private fun preflight(task: JsonObject,p: AppOpsPackage): String? {
         val name=AppOpsWire.packageOf(task)
         if(name==appContext.packageName || name=="cn.sanchuang.jianqu" ||
@@ -57,9 +57,8 @@ internal class AppOpsExecutor(
             return null
         }
         val target=AppOpsApkTarget.from(task)
-        if(p.state=="INSTALLED" && p.signer!=target.signerSha256) return "SIGNATURE_MISMATCH"
         if(action(task)=="INSTALL" && p.state=="INSTALLED" && !expected(task,p)) return "VERSION_CONFLICT"
-        if(action(task)=="UPDATE" && (p.state!="INSTALLED" || p.version!!>target.versionCode)) return "VERSION_CONFLICT"
+        if(action(task)=="UPDATE" && (p.state!="INSTALLED" || (p.version!!>=target.versionCode && !expected(task,p)))) return "VERSION_CONFLICT"
         // Updating an unrelated personal installation must not turn it into a managed app.
         if(action(task)=="UPDATE" && !expected(task,p) && !managed.matches(task,p)) return "NOT_MANAGED"
         return null
@@ -202,15 +201,22 @@ internal class AppOpsExecutor(
             return
         }
         if(result!=PackageInstaller.STATUS_SUCCESS) {
-            receipt("FAILED",if(result==PackageInstaller.STATUS_FAILURE_ABORTED) "USER_CANCELLED" else "SYSTEM_FAILURE",
+            receipt("FAILED",when(result) {
+                PackageInstaller.STATUS_FAILURE_ABORTED -> "USER_CANCELLED"
+                PackageInstaller.STATUS_FAILURE_INVALID -> "INVALID_APK"
+                PackageInstaller.STATUS_FAILURE_STORAGE -> "INSUFFICIENT_STORAGE"
+                PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "INCOMPATIBLE"
+                PackageInstaller.STATUS_FAILURE_BLOCKED -> "PERMISSION_REQUIRED"
+                else -> "SYSTEM_FAILURE"
+            },
                 p,result)
             return
         }
-        if(state=="UNKNOWN" && !expected(task,p)) return
+        if(state=="UNKNOWN" && !expected(task,p,systemSuccess=true)) return
         if(state in setOf("SUBMITTED","UNKNOWN")) { receipt("VERIFYING");return }
         if(state=="AWAITING_USER") { receipt("SUBMITTED");return }
         if(state!="VERIFYING") return
-        if(!expected(task,p)) { receipt("UNKNOWN","STATE_UNKNOWN",p);return }
+        if(!expected(task,p,systemSuccess=true)) { receipt("UNKNOWN","STATE_UNKNOWN",p);return }
         if(action(task)=="UNINSTALL") managed.remove(task)
         else {
             if(p.installer!=appContext.packageName) { receipt("UNKNOWN","STATE_UNKNOWN",p);return }

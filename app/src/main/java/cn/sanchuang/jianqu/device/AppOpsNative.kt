@@ -42,7 +42,7 @@ internal object AppOpsPackageInspector {
             val app = p.applicationInfo ?: return AppOpsPackage(name,"UNKNOWN")
             val si = p.signingInfo ?: return AppOpsPackage(name,"UNKNOWN")
             val signature = si.apkContentsSigners.singleOrNull() ?: return AppOpsPackage(name,"UNKNOWN")
-            if(si.hasMultipleSigners() || si.signingCertificateHistory?.size!=1 || p.longVersionCode<=0)
+            if(p.longVersionCode<=0)
                 return AppOpsPackage(name,"UNKNOWN")
             val digest = with(AppOpsApkBytes) { MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).toHex() }
             val source = try { pm.getInstallSourceInfo(name).installingPackageName } catch(_: Exception) { null }
