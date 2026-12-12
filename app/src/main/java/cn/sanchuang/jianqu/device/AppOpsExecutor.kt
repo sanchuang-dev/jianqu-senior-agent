@@ -89,7 +89,7 @@ internal class AppOpsExecutor(
         if(stopped(task)) { discardPrepared(r); receipt("CANCELLED","STOP_REQUESTED",includeSession=false);return }
         var observed=observation(task)
         preflight(task,observed)?.let { discardPrepared(r);fail(it,observed);return }
-        val noChange=action(task)!="UNINSTALL" && expected(task,observed)
+        val noChange=action(task) in setOf("INSTALL","UPDATE") && expected(task,observed)
         if(noChange && status=="DOWNLOADING") {
             // A package change during download is not attributed to this task.
             fail("VERSION_CONFLICT",observed);return
@@ -103,9 +103,7 @@ internal class AppOpsExecutor(
             if(status!="READY") r=receipt("READY",observed=observed,includeSession=false)
             task=r.task
             if(noChange) {
-                val health=if(self) LauncherSelfUpdate.health(appContext,credential,task,observed) else null
-                if(self && health==null) { fail("STATE_UNKNOWN",observed);return }
-                receipt("SUCCEEDED","NO_CHANGE",observed,includeSession=false,health=health);return
+                receipt("SUCCEEDED","NO_CHANGE",observed,includeSession=false);return
             }
         } else if(!reusable) {
             if(status=="CLAIMED") r=receipt("DOWNLOADING",includeSession=false)

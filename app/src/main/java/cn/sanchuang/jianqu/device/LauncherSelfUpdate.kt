@@ -53,7 +53,8 @@ internal object LauncherSelfUpdate {
         if(p.state!="INSTALLED") return "STATE_UNKNOWN"
         val t=AppOpsApkTarget.from(task)
         if(p.signer!=t.signerSha256) return "SIGNATURE_MISMATCH"
-        if(matches(context,credential,task,p)) return null
+        // A self-update must perform a newer replacement; pre-existing target is not recovery.
+        if(matches(context,credential,task,p)) return "VERSION_CONFLICT"
         if(p.version!=BuildConfig.VERSION_CODE.toLong() || decision(context,credential,task)==LauncherUpgradePolicy.Decision.REJECT_VERSION)
             return "VERSION_CONFLICT"
         return null
