@@ -25,7 +25,7 @@ class AppOpsWireTest {
     private fun envelope(route: AppOpsWire.Route, t: JsonObject?=task()): JsonObject = buildJsonObject {
         put("deviceId",id); put("environment","TEST"); put("serverTime",200)
         when(route) {
-            AppOpsWire.Route.CATALOG -> put("apps",JsonArray(emptyList()))
+            AppOpsWire.Route.CATALOG,AppOpsWire.Route.CLASSIFIED_CATALOG -> put("apps",JsonArray(emptyList()))
             AppOpsWire.Route.POLL -> { put("task",t ?: JsonNull); put("appOpsEnabled",true) }
             else -> put("task",t ?: JsonNull)
         }
@@ -33,6 +33,24 @@ class AppOpsWireTest {
     private fun decode(route: AppOpsWire.Route, body: String, status: Int=200, noStore: Boolean=true, json: Boolean=true,
                        retry: String?=null, task: String?=taskId, event: String?=null) =
         AppOpsWire.decode(c,route,status,requestId,noStore,json,retry,body,task,event)
+
+    @Test fun classifiedDirectoryAcceptsOnlyValidPlacementAndLegacyProjection() {
+        val categoryId=UUID.randomUUID().toString()
+        val row=AppOpsWire.parseObject("""{"appId":"$appId","packageName":"com.example.test","displayName":"Fixture","iconUrl":null,"description":"","category":"LIFE_BENEFITS","sortOrder":10,"versionId":"$versionId","versionCode":101}""")
+        fun envelopeWith(vararg rows:JsonObject)=JsonObject(envelope(AppOpsWire.Route.CATALOG)+("apps" to JsonArray(rows.toList()))).toString()
+        val category=AppOpsWire.parseObject("""{"categoryId":"$categoryId","name":"影音娱乐","column":"CONTENT_AV","sortOrder":20}""")
+        val classified=JsonObject(row+("functionalCategory" to category))
+        val ordinary=JsonObject(classified+("category" to JsonNull))
+        val route=AppOpsWire.Route.CLASSIFIED_CATALOG
+        assertTrue(decode(route,envelopeWith(row)) is AppOpsWire.Result.Success)
+        assertTrue(decode(route,envelopeWith(classified)) is AppOpsWire.Result.Success)
+        assertTrue(decode(route,envelopeWith(ordinary)) is AppOpsWire.Result.Success)
+        assertSame(AppOpsWire.Result.InvalidResponse,decode(AppOpsWire.Route.CATALOG,envelopeWith(classified)))
+        assertSame(AppOpsWire.Result.InvalidResponse,decode(route,envelopeWith(classified,classified)))
+        assertSame(AppOpsWire.Result.InvalidResponse,decode(route,envelopeWith(JsonObject(ordinary+("functionalCategory" to JsonNull)))))
+        assertSame(AppOpsWire.Result.InvalidResponse,decode(route,envelopeWith(ordinary).replace("CONTENT_AV","SETTINGS")))
+        assertSame(AppOpsWire.Result.InvalidResponse,decode(route,envelopeWith(ordinary).replace("TEST","PROD")))
+    }
 
     @Test fun strictEnvelopeAndNestedTask() {
         val valid = envelope(AppOpsWire.Route.POLL).toString()
