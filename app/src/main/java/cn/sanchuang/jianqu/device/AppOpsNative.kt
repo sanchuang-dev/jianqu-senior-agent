@@ -92,6 +92,8 @@ internal class AppOpsNative(private val context: Context, private val scope: Str
             throw e
         }
     }
+    fun prepared(id: Int, packageName: String): Boolean = installer.getSessionInfo(id)?.let { !it.isSealed && it.appPackageName==packageName }==true
+
     fun abandonUnsubmitted(id: Int) {
         // Never abandon a session that may have been committed.
         val session = installer.getSessionInfo(id) ?: return

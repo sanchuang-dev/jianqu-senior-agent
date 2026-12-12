@@ -21,7 +21,7 @@ internal class AppOpsPermit private constructor(
             AppOpsWire.validateTask(task)
             require(AppOpsWire.status(task) in setOf("READY","AWAITING_USER"))
             require(!task.getValue("stopRequested").jsonPrimitive.boolean)
-            require(task.getValue("action").jsonPrimitive.content != "SELF_UPDATE")
+            require(task.getValue("action").jsonPrimitive.content != "SELF_UPDATE" || AppOpsWire.status(task)=="READY")
             return buildJsonObject {
                 put("eventId",UUID.randomUUID().toString())
                 put("expectedEventSeq",AppOpsWire.seq(task))

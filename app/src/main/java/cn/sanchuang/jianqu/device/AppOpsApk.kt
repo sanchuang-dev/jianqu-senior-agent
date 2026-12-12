@@ -2,6 +2,7 @@ package cn.sanchuang.jianqu.device
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.StatFs
 import kotlinx.serialization.json.*
@@ -23,19 +24,21 @@ internal class AppOpsApkRejected(val reason: String): Exception(reason)
 internal data class AppOpsApkTarget(
     val taskId: String, val packageName: String, val versionCode: Long, val versionName: String,
     val sizeBytes: Long, val sha256: String, val signerSha256: String,
-    val minSdk: Int, val abis: Set<String>
+    val minSdk: Int, val abis: Set<String>, val selfUpdate: Boolean = false
 ) {
     companion object {
         fun from(task: JsonObject): AppOpsApkTarget {
             AppOpsWire.validateTask(task)
-            require(task.getValue("action").jsonPrimitive.content in setOf("INSTALL","UPDATE"))
+            val action=task.getValue("action").jsonPrimitive.content
+            require(action in setOf("INSTALL","UPDATE","SELF_UPDATE"))
+            val self=action=="SELF_UPDATE"
             val name = AppOpsWire.packageOf(task)
-            require(name !in setOf("cn.sanchuang.jianqu","cn.sanchuang.jianqu.test","cn.sanchuang.jianqu.development"))
+            require(if(self) name in setOf("cn.sanchuang.jianqu","cn.sanchuang.jianqu.test") else name!="cn.sanchuang.jianqu" && !name.startsWith("cn.sanchuang.jianqu."))
             val t = task.getValue("target").jsonObject
             return AppOpsApkTarget(AppOpsWire.taskId(task),name,t.getValue("versionCode").jsonPrimitive.long,
                 t.getValue("versionName").jsonPrimitive.content,t.getValue("sizeBytes").jsonPrimitive.long,t.getValue("sha256").jsonPrimitive.content,
                 t.getValue("signerSha256").jsonPrimitive.content,t.getValue("minSdk").jsonPrimitive.int,
-                t.getValue("abis").jsonArray.map { it.jsonPrimitive.content }.toSet())
+                t.getValue("abis").jsonArray.map { it.jsonPrimitive.content }.toSet(),self)
         }
     }
 }
@@ -89,11 +92,17 @@ internal object AppOpsArchive {
             target.abis.isNotEmpty() && target.abis.none { it in Build.SUPPORTED_ABIS })
             throw AppOpsApkRejected("INCOMPATIBLE")
         if (file.length() != target.sizeBytes) throw AppOpsApkRejected("INVALID_APK")
-        val info = context.packageManager.getPackageArchiveInfo(file.absolutePath,0)
+        val info = context.packageManager.getPackageArchiveInfo(file.absolutePath,if(target.selfUpdate) PackageManager.GET_SIGNING_CERTIFICATES else 0)
             ?: throw AppOpsApkRejected("INVALID_APK")
         val app = info.applicationInfo ?: throw AppOpsApkRejected("INVALID_APK")
-        if (info.packageName != target.packageName || info.packageName == context.packageName ||
+        if (info.packageName != target.packageName || (info.packageName == context.packageName) != target.selfUpdate ||
             info.longVersionCode != target.versionCode || info.versionName != target.versionName) throw AppOpsApkRejected("VERSION_CONFLICT")
+        if(target.selfUpdate) {
+            val signature=info.signingInfo?.apkContentsSigners?.singleOrNull() ?: throw AppOpsApkRejected("SIGNATURE_MISMATCH")
+            val digest=with(AppOpsApkBytes) { MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).toHex() }
+            val installed=AppOpsPackageInspector.inspect(context,context.packageName)
+            if(digest!=target.signerSha256 || digest!=installed.signer) throw AppOpsApkRejected("SIGNATURE_MISMATCH")
+        }
         if (app.flags and ApplicationInfo.FLAG_TEST_ONLY != 0 ||
             !info.splitNames.isNullOrEmpty() || app.minSdkVersion != target.minSdk)
             throw AppOpsApkRejected("INVALID_APK")

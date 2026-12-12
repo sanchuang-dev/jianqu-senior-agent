@@ -26,11 +26,11 @@ internal class AppOpsExecutor(
         return requireNotNull(AppOpsWire.task(result.body))
     }
     private fun receipt(status: String, reason: String?=null, observed: AppOpsPackage?=null,
-                        systemStatus: Int?=null, includeSession: Boolean=true): AppOpsRecord {
+                        systemStatus: Int?=null, includeSession: Boolean=true, health: JsonObject?=null): AppOpsRecord {
         checkCurrent()
         val r=requireNotNull(journal.load())
         val event=AppOpsJournal.event(AppOpsWire.seq(r.task)+1,status,reason,observed?.observation(),
-            if(includeSession) r.sessionId else null,systemStatus)
+            if(includeSession) r.sessionId else null,systemStatus,health)
         journal.stage(event)
         return journal.acknowledge(call(AppOpsWire.Route.RECEIPT,r.task,event))
     }
@@ -41,16 +41,17 @@ internal class AppOpsExecutor(
     private fun stopped(task: JsonObject)=task.getValue("stopRequested").jsonPrimitive.boolean
     private fun expected(task: JsonObject, p: AppOpsPackage, systemSuccess: Boolean = false): Boolean =
         if(action(task)=="UNINSTALL") p.state=="ABSENT"
+        else if(action(task)=="SELF_UPDATE") LauncherSelfUpdate.matches(appContext,credential,task,p)
         else AppOpsApkTarget.from(task).let { p.state=="INSTALLED" && !p.protected && p.version==it.versionCode && p.signer!=null && (systemSuccess || p.signer==it.signerSha256) }
 
     /** Reject unknown or protected packages and invalid task transitions before a permit. */
     private fun preflight(task: JsonObject,p: AppOpsPackage): String? {
         val name=AppOpsWire.packageOf(task)
+        if(action(task)=="SELF_UPDATE") return LauncherSelfUpdate.preflight(appContext,credential,task,p,native.owner())
         if(name==appContext.packageName || name=="cn.sanchuang.jianqu" ||
             name.startsWith("cn.sanchuang.jianqu.")) return "NOT_MANAGED"
         if(p.state=="UNKNOWN") return "STATE_UNKNOWN"
         if(p.state=="INSTALLED" && p.protected) return "NOT_MANAGED"
-        if(action(task)=="SELF_UPDATE") return "PERMISSION_REQUIRED"
         if(action(task)=="UNINSTALL") {
             if(!managed.matches(task,p) || !p.matches(task.getValue("expectedInstalledVersionCode").jsonPrimitive.long,
                     task.getValue("expectedSignerSha256").jsonPrimitive.content)) return "NOT_MANAGED"
@@ -94,12 +95,19 @@ internal class AppOpsExecutor(
             fail("VERSION_CONFLICT",observed);return
         }
         if(!noChange && !native.owner()) { discardPrepared(r);fail("PERMISSION_REQUIRED",observed);return }
-        discardPrepared(r)
+        val self=action(task)=="SELF_UPDATE"
+        val reusable=self && !noChange && status=="READY" && r.preparedComplete &&
+            r.sessionId?.let { native.prepared(it,AppOpsWire.packageOf(task)) }==true
+        if(!reusable) discardPrepared(r)
         if(noChange || action(task)=="UNINSTALL") {
             if(status!="READY") r=receipt("READY",observed=observed,includeSession=false)
             task=r.task
-            if(noChange) { receipt("SUCCEEDED","NO_CHANGE",observed,includeSession=false);return }
-        } else {
+            if(noChange) {
+                val health=if(self) LauncherSelfUpdate.health(appContext,credential,task,observed) else null
+                if(self && health==null) { fail("STATE_UNKNOWN",observed);return }
+                receipt("SUCCEEDED","NO_CHANGE",observed,includeSession=false,health=health);return
+            }
+        } else if(!reusable) {
             if(status=="CLAIMED") r=receipt("DOWNLOADING",includeSession=false)
             task=r.task
             if(journal.load()!!.downloadAttempts>=3) { fail("NETWORK",observed);return }
@@ -122,7 +130,10 @@ internal class AppOpsExecutor(
                         if(AppOpsWire.status(task)!="READY") r=receipt("READY",observed=observed,includeSession=false)
                         else r=requireNotNull(journal.load())
                         task=r.task
-                        try { native.prepare(download,current){ id -> journal.prepareSession(id) } }
+                        try {
+                            native.prepare(download,current){ id -> journal.prepareSession(id) }
+                            if(self) journal.markPrepared()
+                        }
                         catch(e: Exception) {
                             checkCurrent()
                             discardPrepared(requireNotNull(journal.load()))
@@ -143,6 +154,7 @@ internal class AppOpsExecutor(
         preflight(task,observed)?.let { discardPrepared(requireNotNull(journal.load()));fail(it,observed);return }
         if(!native.owner()) { discardPrepared(requireNotNull(journal.load()));fail("PERMISSION_REQUIRED",observed);return }
         if(action(task)!="UNINSTALL" && expected(task,observed)) { discardPrepared(requireNotNull(journal.load()));fail("VERSION_CONFLICT",observed);return }
+        if(self && !LauncherSelfUpdate.readyToSubmit(appContext,scope,credential,task,true)) return
         val before=observed
         // Permit response is only usable by this invocation. No retry of authorization on uncertainty.
         val granted=client.authorizeAppOps(credential,task,current)
@@ -151,13 +163,14 @@ internal class AppOpsExecutor(
         checkCurrent()
         val authorized=journal.accept(call(AppOpsWire.Route.TASK,task)).task
         if(AppOpsWire.status(authorized)!="AUTHORIZED" || stopped(authorized)) return
-        if(observation(authorized) != before) {
+        if(observation(authorized) != before || self && !LauncherSelfUpdate.readyToSubmit(appContext,scope,credential,authorized,false)) {
             // Observation identity changed after permit; no submission.
             discardPrepared(requireNotNull(journal.load()))
             receipt("CANCELLED","STOP_REQUESTED",includeSession=false);return
         }
-        val ready=journal.markSubmitIntent()
-        if(!native.submit(authorized,ready.sessionId,permit){ current() && observation(authorized)==before && preflight(authorized,before)==null }) {
+        val ready=journal.markSubmitIntent(if(self) before.version else null)
+        if(!native.submit(authorized,ready.sessionId,permit){ current() && observation(authorized)==before && preflight(authorized,before)==null &&
+                (!self || LauncherSelfUpdate.readyToSubmit(appContext,scope,credential,authorized,false)) }) {
             // Intent is already durable: no second attempt even if permit expired locally.
             receipt("UNKNOWN","STATE_UNKNOWN");return
         }
@@ -166,6 +179,7 @@ internal class AppOpsExecutor(
     fun retire(r: AppOpsRecord) {
         checkCurrent()
         discardPrepared(r)
+        LauncherUpgradeGate.retire(scope,AppOpsWire.taskId(r.task))
         AppOpsSystemEvidence(appContext,scope,AppOpsWire.taskId(r.task)).clear()
     }
 
@@ -174,6 +188,46 @@ internal class AppOpsExecutor(
         r.sessionId?.let(native::abandonUnsubmitted)
         if(r.sessionId!=null) journal.clearPreparedSession()
     }
+    /** The old process can report submission, never healthy target completion.
+     * Lost callbacks may be recovered only from the actual new build and scoped
+     * submitted session, or remain UNKNOWN without submitting a second session. */
+    private fun reconcileSelf(r: AppOpsRecord,p: AppOpsPackage,result: Int?) {
+        val task=r.task
+        val state=AppOpsWire.status(task)
+        val recovered=LauncherSelfUpdate.recovered(appContext,credential,r,p,result)
+        if(state=="AUTHORIZED") {
+            if(result!=null || recovered) receipt("SUBMITTED")
+            else receipt("UNKNOWN","STATE_UNKNOWN")
+            return
+        }
+        if(result==PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            if(state=="SUBMITTED" && r.sessionId!=null) receipt("AWAITING_USER")
+            else if(state=="AWAITING_USER") receipt("UNKNOWN","PERMISSION_REQUIRED")
+            return
+        }
+        if(result!=null && result!=PackageInstaller.STATUS_SUCCESS) {
+            receipt("FAILED",when(result) {
+                PackageInstaller.STATUS_FAILURE_ABORTED -> "USER_CANCELLED"
+                PackageInstaller.STATUS_FAILURE_INVALID -> "INVALID_APK"
+                PackageInstaller.STATUS_FAILURE_STORAGE -> "INSUFFICIENT_STORAGE"
+                PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "INCOMPATIBLE"
+                PackageInstaller.STATUS_FAILURE_BLOCKED -> "PERMISSION_REQUIRED"
+                else -> "SYSTEM_FAILURE"
+            },p,result)
+            return
+        }
+        if(!recovered) {
+            if(state!="UNKNOWN") receipt("UNKNOWN","STATE_UNKNOWN",p)
+            return
+        }
+        if(state=="AWAITING_USER") { receipt("SUBMITTED");return }
+        if(state in setOf("SUBMITTED","UNKNOWN")) { receipt("VERIFYING",observed=p,systemStatus=result);return }
+        if(state!="VERIFYING") return
+        val health=LauncherSelfUpdate.health(appContext,credential,task,p)
+        if(health==null) { receipt("UNKNOWN","STATE_UNKNOWN",p);return }
+        receipt("SUCCEEDED",observed=p,systemStatus=result,health=health)
+    }
+
     private fun reconcile(r: AppOpsRecord) {
         val task=r.task
         val state=AppOpsWire.status(task)
@@ -184,6 +238,7 @@ internal class AppOpsExecutor(
             if(state=="AUTHORIZED") receipt("CANCELLED","STOP_REQUESTED",includeSession=false)
             return
         }
+        if(action(task)=="SELF_UPDATE") { reconcileSelf(r,p,result);return }
         if(state=="AUTHORIZED") {
             // A callback or existing sealed session is evidence; otherwise outcome is uncertain.
             if(result!=null) receipt("SUBMITTED")

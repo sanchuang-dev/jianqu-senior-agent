@@ -51,8 +51,9 @@ internal object AppOpsWire {
     fun parseObject(body: String): JsonObject = json.parseToJsonElement(body).obj()
     fun validateTask(t: JsonObject): JsonObject = t.apply {
         exact("taskId","action","appId","packageName","versionId","target","expectedInstalledVersionCode","expectedSignerSha256","status","stopRequested","lastEventSeq","createdAt","updatedAt")
-        uuid("taskId"); uuid("appId"); packageName("packageName")
+        uuid("taskId"); uuid("appId"); val name=packageName("packageName")
         val action = choice("action",setOf("INSTALL","UPDATE","UNINSTALL","SELF_UPDATE"))
+        if(action=="SELF_UPDATE") require(name in setOf("cn.sanchuang.jianqu","cn.sanchuang.jianqu.test"))
         choice("status",statuses); bool("stopRequested"); number("lastEventSeq"); number("createdAt"); number("updatedAt")
         val version = nullable("versionId"){ uuid(it) }
         val v = nullable("target"){ field(it).obj() }
@@ -61,7 +62,10 @@ internal object AppOpsWire {
         if (action == "UNINSTALL") require(version == null && v == null && installed != null && signer != null)
         else {
             require(version != null && v != null && installed == null && signer == null)
-            v.exact("versionCode","versionName","sizeBytes","sha256","signerSha256","minSdk","abis")
+            if("forcePrompt" in v) {
+                require(action=="SELF_UPDATE" && v.bool("forcePrompt"))
+                v.exact("versionCode","versionName","sizeBytes","sha256","signerSha256","minSdk","abis","forcePrompt")
+            } else v.exact("versionCode","versionName","sizeBytes","sha256","signerSha256","minSdk","abis")
             v.number("versionCode",1,2100000000); v.string("versionName",1,160)
             v.number("sizeBytes",1,268435456); v.digest("sha256"); v.digest("signerSha256"); v.number("minSdk",1); v.abis()
         }
