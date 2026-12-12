@@ -71,7 +71,9 @@ internal object LauncherSelfUpdate {
      * If the system callback was lost, require the actual self installer source. */
     fun recovered(context: Context, credential: DeviceCredential, r: AppOpsRecord, p: AppOpsPackage, result: Int?): Boolean {
         val from=r.submittedFromVersion ?: return false
-        return r.submitIntent && r.sessionId!=null && from<BuildConfig.VERSION_CODE.toLong() &&
+        val target=AppOpsApkTarget.from(r.task)
+        return r.submitIntent && r.sessionId!=null &&
+            LauncherUpgradePolicy.runningReplacement(from,BuildConfig.VERSION_CODE.toLong(),p.version,target.versionCode) &&
             matches(context,credential,r.task,p) &&
             (result==android.content.pm.PackageInstaller.STATUS_SUCCESS || result==null && p.installer==context.packageName)
     }

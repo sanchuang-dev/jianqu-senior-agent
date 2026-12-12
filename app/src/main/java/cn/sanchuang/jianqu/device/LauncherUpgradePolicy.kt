@@ -23,6 +23,17 @@ internal object LauncherUpgradePolicy {
             patch.toLongOrNull() ?: return null)
     }
 
+    /** A recovered update cannot be attested by the dying submitting build. */
+    fun runningReplacement(from: Long?, running: Long, installed: Long?, target: Long): Boolean =
+        from!=null && from>0 && from<target && running==target && installed==target
+
+    fun maySubmit(mode: Decision, safe: Boolean, idle: Boolean, confirmed: Boolean): Boolean =
+        safe && when(mode) {
+            Decision.SILENT_PATCH -> idle
+            Decision.REQUIRED_PROMPT -> confirmed
+            Decision.REJECT_VERSION -> false
+        }
+
     fun decide(currentName: String, currentCode: Long, targetName: String, targetCode: Long,
                test: Boolean, forcePrompt: Boolean): Decision {
         if (currentCode <= 0 || targetCode <= currentCode || targetCode > 2100000000)

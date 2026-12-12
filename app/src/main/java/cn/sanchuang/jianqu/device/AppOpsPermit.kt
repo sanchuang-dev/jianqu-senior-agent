@@ -11,9 +11,9 @@ internal class AppOpsPermit private constructor(
     private val deadline: Long
 ) {
     private val used = AtomicBoolean(false)
-    fun consume(id: String, expectedSeq: Long, now: Long, current: () -> Boolean): Boolean {
+    fun consume(id: String, expectedSeq: Long, now: () -> Long, current: () -> Boolean): Boolean {
         if (id != taskId || expectedSeq != seq || !used.compareAndSet(false,true)) return false
-        return now < deadline && current()
+        return now() < deadline && current() && now() < deadline
     }
 
     companion object {

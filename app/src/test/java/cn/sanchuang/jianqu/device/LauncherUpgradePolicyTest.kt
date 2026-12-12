@@ -31,6 +31,24 @@ class LauncherUpgradePolicyTest {
         assertEquals(Decision.REJECT_VERSION, decide("0.2.2-test", "0.2.3", test = true))
     }
 
+    @Test fun oldProcessCannotAttestReplacement() {
+        assertFalse(LauncherUpgradePolicy.runningReplacement(10190,10190,10191,10191))
+        assertFalse(LauncherUpgradePolicy.runningReplacement(null,10191,10191,10191))
+        assertFalse(LauncherUpgradePolicy.runningReplacement(10191,10191,10191,10191))
+        assertFalse(LauncherUpgradePolicy.runningReplacement(10190,10191,10190,10191))
+        assertTrue(LauncherUpgradePolicy.runningReplacement(10190,10191,10191,10191))
+    }
+
+    @Test fun promptAndIdleAreSeparateFromSafety() {
+        assertFalse(LauncherUpgradePolicy.maySubmit(Decision.SILENT_PATCH,true,false,false))
+        assertTrue(LauncherUpgradePolicy.maySubmit(Decision.SILENT_PATCH,true,true,false))
+        assertFalse(LauncherUpgradePolicy.maySubmit(Decision.REQUIRED_PROMPT,true,true,false))
+        assertTrue(LauncherUpgradePolicy.maySubmit(Decision.REQUIRED_PROMPT,true,false,true))
+        assertFalse(LauncherUpgradePolicy.maySubmit(Decision.REQUIRED_PROMPT,false,true,true))
+        assertFalse(LauncherUpgradePolicy.maySubmit(Decision.SILENT_PATCH,false,true,true))
+        assertFalse(LauncherUpgradePolicy.maySubmit(Decision.REJECT_VERSION,true,true,true))
+    }
+
     @Test fun invalidOrDowngradedVersionsCannotInstall() {
         for (target in listOf("0.2", "0.2.03", "0.2.1", "0.2.3-local", "0.2.999999999999999999999999"))
             assertEquals(Decision.REJECT_VERSION, decide("0.2.2", target))

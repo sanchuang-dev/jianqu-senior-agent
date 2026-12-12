@@ -10,6 +10,8 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.ViewGroup
+import android.view.Window
+import android.widget.ScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import cn.sanchuang.jianqu.JianquColors
@@ -55,12 +57,12 @@ internal object LauncherUpgradeGate {
         }
     }
 
-    fun retire(scope: String, taskId: String) {
+    fun retire(scope: String, taskId: String? = null) {
         main.post {
-            if(promptKey?.let { it.scope==scope && it.taskId==taskId }==true) {
+            if(promptKey?.let { it.scope==scope && (taskId==null || it.taskId==taskId) }==true) {
                 prompt?.dismiss();prompt=null;promptKey=null
             }
-            if(confirmed?.let { it.scope==scope && it.taskId==taskId }==true) confirmed=null
+            if(confirmed?.let { it.scope==scope && (taskId==null || it.taskId==taskId) }==true) confirmed=null
         }
     }
 
@@ -74,21 +76,19 @@ internal object LauncherUpgradeGate {
 
     fun allow(scope: String,target: AppOpsApkTarget,mode: LauncherUpgradePolicy.Decision,showPrompt: Boolean): Boolean {
         val key=Key(scope,target.taskId,target.versionCode,target.sha256)
-        val check=FutureTask {
+        val check=FutureTask<Boolean> {
             val h=host ?: return@FutureTask false
             if(!safe(h)) return@FutureTask false
             val now=SystemClock.elapsedRealtime()
-            when(mode) {
-                LauncherUpgradePolicy.Decision.REJECT_VERSION -> false
-                LauncherUpgradePolicy.Decision.SILENT_PATCH -> prompt==null && now-lastTouch>=IDLE_MS
-                LauncherUpgradePolicy.Decision.REQUIRED_PROMPT -> {
-                    if(confirmed==key && now-confirmedAt<=CONFIRM_MS) true
-                    else {
-                        confirmed=null
-                        if(showPrompt && prompt==null && now-lastTouch>=IDLE_MS) present(h,key,target.versionName)
-                        false
-                    }
+            val idle=prompt==null && now-lastTouch>=IDLE_MS
+            val approved=confirmed==key && now-confirmedAt in 0..CONFIRM_MS
+            if(LauncherUpgradePolicy.maySubmit(mode,true,idle,approved)) true
+            else {
+                if(mode==LauncherUpgradePolicy.Decision.REQUIRED_PROMPT && !approved) {
+                    confirmed=null
+                    if(showPrompt && idle) present(h,key,target.versionName)
                 }
+                false
             }
         }
         if(Looper.myLooper()==Looper.getMainLooper()) check.run() else main.post(check)
@@ -100,6 +100,7 @@ internal object LauncherUpgradeGate {
         val colors=JianquColors(a)
         fun dp(n:Int)=(a.resources.displayMetrics.density*n+0.5f).toInt()
         val dialog=Dialog(a)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val root=LinearLayout(a).apply {
             orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
             setPadding(dp(32),dp(24),dp(32),dp(24));setBackgroundColor(colors.background)
@@ -130,7 +131,10 @@ internal object LauncherUpgradeGate {
             setOnClickListener { confirmed=null;lastTouch=SystemClock.elapsedRealtime();close() }
         },12,dp(56))
         dialog.setCancelable(false)
-        dialog.setContentView(root)
+        dialog.setContentView(ScrollView(a).apply {
+            isFillViewport=true;setBackgroundColor(colors.background)
+            addView(root,ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
+        })
         prompt=dialog;promptKey=key
         try {
             dialog.show()
