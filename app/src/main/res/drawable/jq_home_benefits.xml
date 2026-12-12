@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="72dp" android:height="72dp"
+    android:viewportWidth="72" android:viewportHeight="72">
+    <path android:fillColor="@color/jq_music_icon"
+        android:pathData="M13,24 Q13,20 17,20 L55,20 Q59,20 59,24 L59,34 L13,34 Z M17,36 L55,36 L55,56 Q55,60 51,60 L21,60 Q17,60 17,56 Z"/>
+    <path android:strokeColor="@color/jq_ink" android:strokeWidth="2.7" android:strokeLineJoin="round" android:strokeLineCap="round"
+        android:pathData="M13,24 Q13,20 17,20 L55,20 Q59,20 59,24 L59,34 L13,34 Z M17,34 L17,56 Q17,60 21,60 L51,60 Q55,60 55,56 L55,34 M36,20 L36,60 M36,20 C18,20 21,5 29,10 Q35,13 36,20 C54,20 51,5 43,10 Q37,13 36,20"/>
+</vector>
