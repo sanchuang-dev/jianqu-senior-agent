@@ -66,13 +66,15 @@ internal object JianquPageHeader {
             gravity = Gravity.CENTER_VERTICAL
         }
         val hierarchy = breadcrumb ?: JianquPageNavigation.path(parentTitle)
-        location.addView(JianquTypography.text(context,
-            hierarchy, JianquTypography.supportingSp,
-            ui.muted, false).apply {
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.START
-                contentDescription = hierarchy
-            })
+        if (hierarchy.isNotBlank()) {
+            location.addView(JianquTypography.text(context,
+                hierarchy, JianquTypography.supportingSp,
+                ui.muted, false).apply {
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.START
+                    contentDescription = hierarchy
+                })
+        }
         location.addView(JianquTypography.text(context, title,
             JianquTypography.navigationTitleSp, ui.ink, true).apply {
                 maxLines = 2
