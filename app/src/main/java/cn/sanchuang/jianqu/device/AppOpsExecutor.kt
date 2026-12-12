@@ -188,21 +188,34 @@ internal class AppOpsExecutor(
         r.sessionId?.let(native::abandonUnsubmitted)
         if(r.sessionId!=null) journal.clearPreparedSession()
     }
-    /** The old process can report submission, never healthy target completion.
-     * Lost callbacks may be recovered only from the actual new build and scoped
-     * submitted session, or remain UNKNOWN without submitting a second session. */
-    private fun reconcileSelf(r: AppOpsRecord,p: AppOpsPackage,result: Int?) {
+    /** One reconciliation path for all native sessions. Self-update adds only
+     * the new running-build proof and health receipt, never a second submit. */
+    private fun reconcile(r: AppOpsRecord) {
         val task=r.task
-        val state=AppOpsWire.status(task)
-        val recovered=LauncherSelfUpdate.recovered(appContext,credential,r,p,result)
-        if(state=="AUTHORIZED") {
-            if(result!=null || recovered) receipt("SUBMITTED")
-            else receipt("UNKNOWN","STATE_UNKNOWN")
+        var state=AppOpsWire.status(task)
+        val evidence=AppOpsSystemEvidence(appContext,scope,AppOpsWire.taskId(task))
+        val result=evidence.read()
+        val p=observation(task)
+        if(!r.submitIntent) {
+            discardPrepared(r)
+            if(state=="AUTHORIZED") receipt("CANCELLED","STOP_REQUESTED",includeSession=false)
             return
+        }
+        val self=action(task)=="SELF_UPDATE"
+        val recovered=self && LauncherSelfUpdate.recovered(appContext,credential,r,p,result)
+        if(state=="AUTHORIZED") {
+            if(result==null && !recovered) { receipt("UNKNOWN","STATE_UNKNOWN");return }
+            state=AppOpsWire.status(receipt("SUBMITTED").task)
+            // A healthy new build can finish its existing recovery in this cycle.
+            if(!recovered) return
         }
         if(result==PackageInstaller.STATUS_PENDING_USER_ACTION) {
             if(state=="SUBMITTED" && r.sessionId!=null) receipt("AWAITING_USER")
             else if(state=="AWAITING_USER") receipt("UNKNOWN","PERMISSION_REQUIRED")
+            return
+        }
+        if(result==null && !recovered) {
+            if(state in setOf("SUBMITTED","AWAITING_USER","VERIFYING")) receipt("UNKNOWN","STATE_UNKNOWN")
             return
         }
         if(result!=null && result!=PackageInstaller.STATUS_SUCCESS) {
@@ -216,61 +229,31 @@ internal class AppOpsExecutor(
             },p,result)
             return
         }
-        if(!recovered) {
+        if(self && !recovered) {
             if(state!="UNKNOWN") receipt("UNKNOWN","STATE_UNKNOWN",p)
             return
         }
-        if(state=="AWAITING_USER") { receipt("SUBMITTED");return }
-        if(state in setOf("SUBMITTED","UNKNOWN")) { receipt("VERIFYING",observed=p,systemStatus=result);return }
-        if(state!="VERIFYING") return
-        val health=LauncherSelfUpdate.health(appContext,credential,task,p)
-        if(health==null) { receipt("UNKNOWN","STATE_UNKNOWN",p);return }
-        receipt("SUCCEEDED",observed=p,systemStatus=result,health=health)
-    }
-
-    private fun reconcile(r: AppOpsRecord) {
-        val task=r.task
-        val state=AppOpsWire.status(task)
-        val result=AppOpsSystemEvidence(appContext,scope,AppOpsWire.taskId(task)).read()
-        val p=observation(task)
-        if(!r.submitIntent) {
-            discardPrepared(r)
-            if(state=="AUTHORIZED") receipt("CANCELLED","STOP_REQUESTED",includeSession=false)
-            return
-        }
-        if(action(task)=="SELF_UPDATE") { reconcileSelf(r,p,result);return }
-        if(state=="AUTHORIZED") {
-            // A callback or existing sealed session is evidence; otherwise outcome is uncertain.
-            if(result!=null) receipt("SUBMITTED")
-            else receipt("UNKNOWN","STATE_UNKNOWN")
-            return
-        }
-        if(result==PackageInstaller.STATUS_PENDING_USER_ACTION) {
-            if(state=="SUBMITTED" && r.sessionId!=null) receipt("AWAITING_USER")
-            // Unexpected OEM confirmation is deliberately not launched by a background worker.
-            else if(state=="AWAITING_USER") receipt("UNKNOWN","PERMISSION_REQUIRED")
-            return
-        }
-        if(result==null) {
-            if(state in setOf("SUBMITTED","AWAITING_USER","VERIFYING")) receipt("UNKNOWN","STATE_UNKNOWN")
-            return
-        }
-        if(result!=PackageInstaller.STATUS_SUCCESS) {
-            receipt("FAILED",when(result) {
-                PackageInstaller.STATUS_FAILURE_ABORTED -> "USER_CANCELLED"
-                PackageInstaller.STATUS_FAILURE_INVALID -> "INVALID_APK"
-                PackageInstaller.STATUS_FAILURE_STORAGE -> "INSUFFICIENT_STORAGE"
-                PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "INCOMPATIBLE"
-                PackageInstaller.STATUS_FAILURE_BLOCKED -> "PERMISSION_REQUIRED"
-                else -> "SYSTEM_FAILURE"
-            },
-                p,result)
-            return
-        }
         if(state=="UNKNOWN" && !expected(task,p,systemSuccess=true)) return
-        if(state in setOf("SUBMITTED","UNKNOWN")) { receipt("VERIFYING");return }
-        if(state=="AWAITING_USER") { receipt("SUBMITTED");return }
+        if(state=="AWAITING_USER") {
+            state=AppOpsWire.status(receipt("SUBMITTED").task)
+            if(!recovered) return
+        }
+        if(state in setOf("SUBMITTED","UNKNOWN")) {
+            state=AppOpsWire.status(receipt("VERIFYING",observed=if(self) p else null,systemStatus=if(self) result else null).task)
+            if(!recovered) return
+        }
         if(state!="VERIFYING") return
+        if(self) {
+            // Re-observe after the authenticated transition; do not attest
+            // stale package/owner/HOME facts or an old executing APK.
+            val fresh=observation(task)
+            val freshResult=evidence.read()
+            val health=if(LauncherSelfUpdate.recovered(appContext,credential,r,fresh,freshResult))
+                LauncherSelfUpdate.health(appContext,credential,task,fresh) else null
+            if(health==null) { receipt("UNKNOWN","STATE_UNKNOWN",fresh);return }
+            receipt("SUCCEEDED",observed=fresh,systemStatus=freshResult,health=health)
+            return
+        }
         if(!expected(task,p,systemSuccess=true)) { receipt("UNKNOWN","STATE_UNKNOWN",p);return }
         if(action(task)=="UNINSTALL") managed.remove(task)
         else {

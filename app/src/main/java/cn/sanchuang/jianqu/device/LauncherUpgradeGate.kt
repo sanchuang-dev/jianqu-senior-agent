@@ -121,7 +121,9 @@ internal object LauncherUpgradeGate {
                 if(host===h && promptKey==key && h.safe() &&
                     a.getSystemService(AudioManager::class.java)?.mode==AudioManager.MODE_NORMAL) {
                     confirmed=key;confirmedAt=SystemClock.elapsedRealtime()
-                    close();AppOpsScheduler.enqueue(a.applicationContext,key.scope)
+                    close()
+                    try { AppOpsScheduler.enqueue(a.applicationContext,key.scope) }
+                    catch(e: Exception) { android.util.Log.w("JianquAppOps","Upgrade wake unavailable: "+e.javaClass.simpleName) }
                 } else close()
             }
         },32,dp(64))
