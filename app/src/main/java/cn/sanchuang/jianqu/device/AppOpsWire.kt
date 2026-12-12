@@ -12,7 +12,7 @@ internal object AppOpsWire {
     val terminal = setOf("SUCCEEDED","FAILED","CANCELLED","ABANDONED")
     private val statuses = terminal + setOf("QUEUED","CLAIMED","DOWNLOADING","READY","AUTHORIZED","AWAITING_USER","SUBMITTED","VERIFYING","UNKNOWN")
     private val reasons = setOf("NO_CHANGE","INVALID_APK","HASH_MISMATCH","SIGNATURE_MISMATCH","VERSION_CONFLICT","INCOMPATIBLE","INSUFFICIENT_STORAGE","PERMISSION_REQUIRED","USER_CANCELLED","NOT_MANAGED","NETWORK","STOP_REQUESTED","AUTH_REVOKED","SYSTEM_FAILURE","STATE_UNKNOWN")
-    enum class Route { CATALOG, POLL, TASK, AUTHORIZE, RECEIPT }
+    enum class Route { CATALOG, CLASSIFIED_CATALOG, POLL, TASK, AUTHORIZE, RECEIPT }
     sealed interface Result {
         data class Success(val body: JsonObject): Result
         data class IdentityRejected(val reason: AdmissionRejection): Result
@@ -107,20 +107,34 @@ internal object AppOpsWire {
     fun receiptSeq(r: JsonObject) = r.number("eventSeq",1)
     fun packageOf(t: JsonObject) = t.packageName("packageName")
     fun task(envelope: JsonObject): JsonObject? = envelope.nullable("task"){ validateTask(field(it).obj()) }
-    fun catalogNames(envelope: JsonObject): List<String> = envelope.field("apps").arr().map { it.obj().packageName("packageName") }
+    fun catalogNames(envelope: JsonObject): List<String> = envelope.field("apps").arr().filter { it.obj()["category"]==JsonPrimitive("LIFE_BENEFITS") }.map { it.obj().packageName("packageName") }
+    fun validateCatalog(c:DeviceCredential,body:JsonObject):JsonObject = body.also { validateEnvelope(c,Route.CLASSIFIED_CATALOG,it,null,null) }
     private fun validateEnvelope(c: DeviceCredential, route: Route, o: JsonObject, expectedTask: String?, expectedEvent: String?) {
         require(o.uuid("deviceId").equals(c.deviceId.toString(),true) && o.str("environment") == c.binding.environment.name)
         val serverTime = o.number("serverTime")
         val fields = arrayOf("deviceId","environment","serverTime")
         when(route) {
-            Route.CATALOG -> {
+            Route.CATALOG,Route.CLASSIFIED_CATALOG -> {
                 o.exact(*fields,"apps")
-                o.field("apps").arr().forEach { e -> e.obj().apply {
-                    exact("appId","packageName","displayName","iconUrl","description","category","sortOrder","versionId","versionCode")
+                val apps=o.field("apps").arr()
+                val classified=route==Route.CLASSIFIED_CATALOG && apps.any { "functionalCategory" in it.obj() }
+                require(apps.map { it.obj().packageName("packageName") }.distinct().size==apps.size)
+                apps.forEach { e -> e.obj().apply {
+                    val common=arrayOf("appId","packageName","displayName","iconUrl","description","category","sortOrder","versionId","versionCode")
+                    if(classified) exact(*common,"functionalCategory") else exact(*common)
                     uuid("appId"); packageName("packageName"); string("displayName",1,160); string("description",0,1000)
                     // V1 never follows an arbitrary icon URL.
                     nullable("iconUrl"){ string(it,1,500).also { s -> require(s.startsWith("/") && !s.startsWith("//")) } }
-                    require(str("category") == "LIFE_BENEFITS"); number("sortOrder"); uuid("versionId"); number("versionCode",1)
+                    val benefits=nullable("category"){choice(it,setOf("LIFE_BENEFITS"))}=="LIFE_BENEFITS"
+                    if(classified) {
+                        val category=nullable("functionalCategory"){field(it).obj()}
+                        val column=category?.let { c ->
+                            c.exact("categoryId","name","column","sortOrder");c.uuid("categoryId");c.string("name",1,80);c.number("sortOrder")
+                            c.nullable("column"){choice(it,setOf("CONTENT_AV","CONTENT_NEWS","STOREFRONT","SERVICES","CONTENT_HEALTH"))}
+                        }
+                        require(benefits||column!=null)
+                    } else require(benefits)
+                    number("sortOrder"); uuid("versionId"); number("versionCode",1)
                 } }
             }
             Route.POLL -> { o.exact(*fields,"appOpsEnabled","task"); o.bool("appOpsEnabled"); task(o) }

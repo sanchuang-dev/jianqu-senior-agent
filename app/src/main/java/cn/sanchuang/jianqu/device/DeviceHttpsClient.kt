@@ -232,6 +232,7 @@ internal class DeviceHttpsClient(private val binding: DeviceBinding) {
                               taskId: String?, payload: kotlinx.serialization.json.JsonObject?): AppOpsWire.Result {
         val path = when (route) {
             AppOpsWire.Route.CATALOG -> "/app-ops/catalog"
+            AppOpsWire.Route.CLASSIFIED_CATALOG -> "/app-ops/catalog?view=classified"
             AppOpsWire.Route.POLL -> "/app-ops/poll"
             AppOpsWire.Route.TASK, AppOpsWire.Route.AUTHORIZE, AppOpsWire.Route.RECEIPT -> {
                 require(taskId != null && parseDeviceUuid(taskId) != null)

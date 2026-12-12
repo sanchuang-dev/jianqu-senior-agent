@@ -71,6 +71,7 @@ internal object AppOpsScheduler {
     }
     fun disable(context: Context, scope: String) {
         LauncherUpgradeGate.retire(scope)
+        AppOpsCatalogCache.clear(context,scope)
         if(control(context).getString(SCOPE,null) == scope) check(control(context).edit().remove(SCOPE).remove("execute-$scope").commit())
         WorkManager.getInstance(context).cancelUniqueWork(periodicName(scope))
         WorkManager.getInstance(context).cancelUniqueWork(immediateName(scope))
@@ -80,6 +81,12 @@ internal object AppOpsScheduler {
         val work = OneTimeWorkRequestBuilder<AppOpsWorker>().setInputData(input(scope))
             .setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,60,TimeUnit.SECONDS).build()
         WorkManager.getInstance(context).enqueueUniqueWork(immediateName(scope),ExistingWorkPolicy.KEEP,work)
+    }
+    fun catalog(context: Context): AppOpsCatalogCache.Snapshot? {
+        val (store,scope)=identity(context) ?: return null
+        if(control(context).getString(SCOPE,null)!=scope) return null
+        val credential=(store.credential() as? CredentialRead.Present)?.credential ?: return null
+        return AppOpsCatalogCache.read(context,scope,credential)
     }
     fun run(context: Context, scope: String, stopped: () -> Boolean): AppOpsWire.Result {
         if(!lock.tryLock()) return AppOpsWire.Result.Rejected("busy")
@@ -98,7 +105,13 @@ internal object AppOpsScheduler {
             val result = try {
                 val executor=if(prefs.getBoolean("execute-$scope",false))
                     AppOpsExecutor(context,scope,journal,client,credential){ current() && prefs.getBoolean("execute-$scope",false) } else null
-                AppOpsRunner(journal,::current,{ route,id,body -> client.appOps(credential,route,id,body) },
+                AppOpsRunner(journal,::current,{ route,id,body ->
+                    if(route==AppOpsWire.Route.CATALOG) {
+                        val result=client.appOps(credential,AppOpsWire.Route.CLASSIFIED_CATALOG,id,body)
+                        if(current()) AppOpsCatalogCache.record(context,scope,result)
+                        result
+                    } else client.appOps(credential,route,id,body)
+                },
                     { names -> AppOpsObservations.poll(context,names) },
                     execute=executor?.let { it::advance },
                     retire=executor?.let { it::retire }).run()
