@@ -25,6 +25,9 @@
         android:icon="@drawable/sanchuang_logo"
         android:supportsRtl="true">
         <receiver android:name=".device.AppOpsResultReceiver" android:exported="false" />
+        <receiver android:name=".device.LauncherReplacedReceiver" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
+        </receiver>
         <receiver android:name=".device.AppOpsAdminReceiver"
             android:permission="android.permission.BIND_DEVICE_ADMIN"
             android:exported="true">

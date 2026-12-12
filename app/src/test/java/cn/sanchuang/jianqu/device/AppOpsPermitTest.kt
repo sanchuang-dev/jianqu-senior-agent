@@ -13,16 +13,20 @@ class AppOpsPermitTest {
     private fun grant(received: Long=5000L) = AppOpsPermit.from(task,request,response,1000,received)
     @Test fun permitsOneMatchingSubmission() {
         val p=requireNotNull(grant())
-        assertFalse(p.consume(AppOpsWire.taskId(task),3,5000){true})
+        assertFalse(p.consume(AppOpsWire.taskId(task),3,{5000L}){true})
         val stopped=requireNotNull(grant())
-        assertFalse(stopped.consume(AppOpsWire.taskId(task),2,5000){false})
-        assertFalse(stopped.consume(AppOpsWire.taskId(task),2,5000){true})
-        assertTrue(p.consume(AppOpsWire.taskId(task),2,5000){true})
-        assertFalse(p.consume(AppOpsWire.taskId(task),2,5000){true})
+        assertFalse(stopped.consume(AppOpsWire.taskId(task),2,{5000L}){false})
+        assertFalse(stopped.consume(AppOpsWire.taskId(task),2,{5000L}){true})
+        assertTrue(p.consume(AppOpsWire.taskId(task),2,{5000L}){true})
+        assertFalse(p.consume(AppOpsWire.taskId(task),2,{5000L}){true})
     }
     @Test fun deadlineCountsRequestLatency() {
         assertNull(grant(61000))
-        assertFalse(requireNotNull(grant()).consume(AppOpsWire.taskId(task),2,61000){true})
+        assertFalse(requireNotNull(grant()).consume(AppOpsWire.taskId(task),2,{61000L}){true})
+    }
+    @Test fun permitCannotExpireDuringFinalSafetyCheck() {
+        var now=5000L
+        assertFalse(requireNotNull(grant()).consume(AppOpsWire.taskId(task),2,{now}) { now=61000L;true })
     }
     @Test fun refusesStoppedOrWrongState() {
         for (wrong in listOf(JsonObject(task+("stopRequested" to JsonPrimitive(true))),JsonObject(task+("status" to JsonPrimitive("CLAIMED"))),JsonObject(task+("action" to JsonPrimitive("SELF_UPDATE"))))) {

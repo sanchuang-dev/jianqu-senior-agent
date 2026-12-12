@@ -70,6 +70,7 @@ internal object AppOpsScheduler {
         return scope
     }
     fun disable(context: Context, scope: String) {
+        LauncherUpgradeGate.retire(scope)
         if(control(context).getString(SCOPE,null) == scope) check(control(context).edit().remove(SCOPE).remove("execute-$scope").commit())
         WorkManager.getInstance(context).cancelUniqueWork(periodicName(scope))
         WorkManager.getInstance(context).cancelUniqueWork(immediateName(scope))

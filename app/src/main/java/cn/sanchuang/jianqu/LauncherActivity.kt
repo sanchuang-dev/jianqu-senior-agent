@@ -27,6 +27,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import cn.sanchuang.jianqu.admission.DeviceAccess
+import cn.sanchuang.jianqu.admission.CheckoutPhase
+import cn.sanchuang.jianqu.admission.busy
+import cn.sanchuang.jianqu.device.LauncherUpgradeGate
 import cn.sanchuang.jianqu.environment.EnvironmentSession
 import cn.sanchuang.jianqu.admission.LeaseGateView
 import cn.sanchuang.jianqu.admission.EmergencyGuidance
@@ -127,6 +130,12 @@ class LauncherActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        LauncherUpgradeGate.attach(this) {
+            val phase=access.checkout()?.phase
+            resumed && (page==Page.HOME || page==Page.RENTAL_GATE && session.current()!=DeviceAccess.CHECKING) &&
+                phase?.busy!=true && phase !in setOf(CheckoutPhase.LOADING,CheckoutPhase.PENDING,CheckoutPhase.PAID_PENDING) &&
+                access.pairing()?.submitting!=true && homeSearch?.isShowing!=true
+        }
         session.foreground(admissionChanged)
         session.refreshAsync {
             if (resumed && !isFinishing && !isDestroyed) {
@@ -151,6 +160,7 @@ class LauncherActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        LauncherUpgradeGate.detach(this)
         session.background()
         super.onPause()
     }
@@ -165,7 +175,13 @@ class LauncherActivity : Activity() {
         }
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        LauncherUpgradeGate.interacted(this)
+    }
+
     override fun onDestroy() {
+        LauncherUpgradeGate.detach(this)
         homeSearch?.dismiss()
         appCatalogAdapter.stop()
         searchUpdate?.let(main::removeCallbacks)

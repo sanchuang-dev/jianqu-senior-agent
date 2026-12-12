@@ -283,7 +283,8 @@ internal class DeviceHttpsClient(private val binding: DeviceBinding) {
         val target = AppOpsApkTarget.from(task)
         require(credential.binding == binding)
         require(AppOpsWire.status(task) in setOf("CLAIMED","DOWNLOADING","READY"))
-        if (target.packageName == context.packageName) return AppOpsDownloadResult.Rejected("INVALID_APK")
+        if ((target.packageName == context.packageName) != target.selfUpdate ||
+            target.selfUpdate && !LauncherSelfUpdate.isFormalTarget(context,credential,task)) return AppOpsDownloadResult.Rejected("INVALID_APK")
         if (!current()) return AppOpsDownloadResult.Rejected("STOP_REQUESTED")
         var file: java.io.File? = null
         var verified = false

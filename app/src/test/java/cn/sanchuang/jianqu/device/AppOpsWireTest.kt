@@ -126,6 +126,49 @@ class AppOpsWireTest {
         assertTrue(restarted.load()!!.submitIntent)
     }
 
+    @Test fun forcedPromptOnlyForSelfUpdateAndSnapshotCannotChange() {
+        val source=task("READY",2)
+        val target=source.getValue("target").jsonObject
+        val forced=JsonObject(target+("forcePrompt" to JsonPrimitive(true)))
+        val self=JsonObject(source+mapOf("action" to JsonPrimitive("SELF_UPDATE"),"packageName" to JsonPrimitive("cn.sanchuang.jianqu.test"),"target" to forced))
+        assertEquals(self,AppOpsWire.validateTask(self))
+        assertTrue(AppOpsApkTarget.from(self).selfUpdate)
+        assertNotNull(AppOpsPermit.request(self))
+        assertThrows(IllegalArgumentException::class.java) {
+            AppOpsWire.validateTask(JsonObject(source+("target" to forced)))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AppOpsWire.validateTask(JsonObject(self+("target" to JsonObject(target+("forcePrompt" to JsonPrimitive(false))))))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AppOpsPermit.request(JsonObject(self+("status" to JsonPrimitive("AWAITING_USER"))))
+        }
+        val store=MemoryStorage()
+        val journal=AppOpsJournal(store,"scope")
+        journal.accept(self)
+        journal.prepareSession(73)
+        assertFalse(journal.load()!!.preparedComplete)
+        journal.markPrepared()
+        val restarted=AppOpsJournal(store,"scope")
+        assertTrue(restarted.load()!!.preparedComplete)
+        assertThrows(IllegalArgumentException::class.java) {
+            restarted.accept(JsonObject(self+("target" to target)))
+        }
+        restarted.accept(JsonObject(self+("status" to JsonPrimitive("AUTHORIZED"))))
+        assertThrows(IllegalArgumentException::class.java) { restarted.markSubmitIntent() }
+        assertThrows(IllegalArgumentException::class.java) { restarted.markSubmitIntent(101) }
+        restarted.markSubmitIntent(100)
+        val persisted=AppOpsJournal(store,"scope").load()!!
+        assertTrue(persisted.submitIntent)
+        assertEquals(100L,persisted.submittedFromVersion)
+        assertEquals(73,persisted.sessionId)
+        val health=buildJsonObject {
+            put("launcherVersionCode",101);put("owner",true);put("home",true);put("credentialUsable",true);put("recoveredTaskId",taskId)
+        }
+        val event=AppOpsJournal.event(3,"SUCCEEDED",null,health=health)
+        assertEquals(health,event["health"])
+    }
+
     @Test fun runnerReplaysOriginalEventAndIgnoresLateIdentityChange() {
         val store = MemoryStorage()
         val journal = AppOpsJournal(store,"scope")
