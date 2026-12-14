@@ -57,34 +57,15 @@ class AdmissionWireTest {
             assertTrue(decode(status,snapshot()) is AdmissionResult.Failed)
     }
 
-    @Test fun deadlineConservativelyCountsRequestTimeAndHardCap() {
-        val s=decode(200,snapshot()) as AdmissionResult.Snapshot
-        assertEquals(76000L,AdmissionTrust.deadline(s,1000,6000))
-        assertTrue(AdmissionTrust.isActive(76000,75999))
-        assertFalse(AdmissionTrust.isActive(76000,76000))
-        assertNull(AdmissionTrust.deadline(s,1000,16000))
-        val short=decode(200,snapshot(expiry="100500")) as AdmissionResult.Snapshot
-        assertEquals(1500L,AdmissionTrust.deadline(short,1000,1499))
-        assertNull(AdmissionTrust.deadline(short,1000,1500))
-        assertNull(AdmissionTrust.deadline(s,1000,999))
-    }
-
-    @Test fun sameRevisionNaturalExpiryNeverGrantsAccess() {
-        val active=decode(200,snapshot(time="100000",expiry="100001")) as AdmissionResult.Snapshot
-        val expired=decode(200,snapshot(state="EXPIRED",time="100001",expiry="100001")) as AdmissionResult.Snapshot
-        assertEquals(active.revision,expired.revision)
-        assertNull(AdmissionTrust.deadline(expired,1000,1000))
-        val notRented=decode(200,snapshot(state="NOT_RENTED",expiry="null")) as AdmissionResult.Snapshot
-        assertNull(AdmissionTrust.deadline(notRented,1000,1000))
-    }
-
     @Test fun requestContainsOnlyScopedBearerAndFixedRoute() {
         val client = DeviceHttpsClient(binding)
         try {
-            val request = client.admissionRequest(credential)
+            val nonce = UUID.randomUUID().toString()
+            val request = client.leaseLicenseRequest(credential,nonce)
             assertEquals("GET", request.method)
-            assertEquals("https://test.example.invalid/api/device/v1/admission", request.url.toString())
+            assertEquals("https://test.example.invalid/api/device/v1/lease-license", request.url.toString())
             assertEquals("TEST", request.header("X-Jianqu-Environment"))
+            assertEquals(nonce, request.header("X-Jianqu-License-Nonce"))
             assertTrue(request.header("Authorization") == "Bearer " + credential.token)
             assertNull(request.body)
             assertNull(request.header("Cookie"))
@@ -92,7 +73,7 @@ class AdmissionWireTest {
                 "https://other.example.invalid", ""), RuntimeEnvironment.TEST)!!
             val wrong = DeviceHttpsClient(other)
             try {
-                try { wrong.admissionRequest(credential); fail("cross-origin request allowed") }
+                try { wrong.leaseLicenseRequest(credential,nonce); fail("cross-origin request allowed") }
                 catch (_: IllegalArgumentException) {}
             } finally { wrong.close() }
         } finally { client.close() }

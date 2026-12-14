@@ -55,6 +55,7 @@ internal class DevicePairing(context: Context, binding: DeviceBinding, private v
         if (value == null && state == PairingState.CREDENTIAL_PRESENT) state = journal.state()
         return value
     }
+    fun installationId() = store.installationId()
     fun matches(credential: DeviceCredential) = journal.matchesCredential(credential)
     fun verified(credential: DeviceCredential): Boolean {
         val ok = journal.clearMarkerAfterCredentialVerification(credential)

@@ -1,3 +1,11 @@
+import java.util.Base64
+import java.security.KeyFactory
+import java.security.spec.X509EncodedKeySpec
+import java.security.interfaces.ECPublicKey
+import java.security.AlgorithmParameters
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -16,6 +24,23 @@ fun endpointLiteral(name: String): String {
 
 val testEndpoint = endpointLiteral("JIANQU_TEST_API_BASE_URL")
 val prodEndpoint = endpointLiteral("JIANQU_PROD_API_BASE_URL")
+fun licenseKeyLiteral(name: String): String {
+    val value = endpointLiteral(name).removeSurrounding("\"")
+    if (value.isEmpty()) return "\"\""
+    val keys = value.split(",")
+    require(keys.size in 1..4 && keys.distinct().size == keys.size) { "Invalid public key set: $name" }
+    keys.forEach { encoded ->
+        val der = Base64.getDecoder().decode(encoded)
+        require(Base64.getEncoder().encodeToString(der) == encoded && der.size == 91) { "Invalid public key: $name" }
+        val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(der)) as ECPublicKey
+        val expected = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }.getParameterSpec(ECParameterSpec::class.java)
+        require(key.params.curve == expected.curve && key.params.generator == expected.generator && key.params.order == expected.order && key.params.cofactor == expected.cofactor) { "Invalid P-256 public key: $name" }
+    }
+    return "\"$value\""
+}
+val testLicenseKeys = licenseKeyLiteral("JIANQU_TEST_LICENSE_PUBLIC_KEYS")
+val prodLicenseKeys = licenseKeyLiteral("JIANQU_PROD_LICENSE_PUBLIC_KEYS")
+require(testLicenseKeys == "\"\"" || prodLicenseKeys == "\"\"" || testLicenseKeys.removeSurrounding("\"").split(",").intersect(prodLicenseKeys.removeSurrounding("\"").split(",").toSet()).isEmpty()) { "TEST and PROD public keys must be distinct" }
 
 android {
     namespace = "cn.sanchuang.jianqu"
@@ -33,6 +58,8 @@ android {
         } ?: 4
         versionName = "0.2.2"
         buildConfigField("String", "TEST_API_BASE_URL", "\"\"")
+        buildConfigField("String", "TEST_LICENSE_PUBLIC_KEYS", "\"\"")
+        buildConfigField("String", "PROD_LICENSE_PUBLIC_KEYS", "\"\"")
         buildConfigField("String", "PROD_API_BASE_URL", "\"\"")
     }
     buildFeatures { buildConfig = true }
@@ -47,7 +74,9 @@ android {
             matchingFallbacks += listOf("debug")
             buildConfigField("String", "BUILD_IDENTITY", "\"DEV\"")
             buildConfigField("String", "TEST_API_BASE_URL", testEndpoint)
+            buildConfigField("String", "TEST_LICENSE_PUBLIC_KEYS", testLicenseKeys)
             buildConfigField("String", "PROD_API_BASE_URL", prodEndpoint)
+            buildConfigField("String", "PROD_LICENSE_PUBLIC_KEYS", prodLicenseKeys)
         }
         create("protoTest") {
             initWith(getByName("debug"))
@@ -56,10 +85,12 @@ android {
             matchingFallbacks += listOf("debug")
             buildConfigField("String", "BUILD_IDENTITY", "\"TEST\"")
             buildConfigField("String", "TEST_API_BASE_URL", testEndpoint)
+            buildConfigField("String", "TEST_LICENSE_PUBLIC_KEYS", testLicenseKeys)
         }
         getByName("release") {
             buildConfigField("String", "BUILD_IDENTITY", "\"PROD\"")
             buildConfigField("String", "PROD_API_BASE_URL", prodEndpoint)
+            buildConfigField("String", "PROD_LICENSE_PUBLIC_KEYS", prodLicenseKeys)
         }
     }
     sourceSets {
@@ -81,6 +112,7 @@ dependencies {
     implementation("androidx.work:work-runtime:2.10.2")
     // Explicit one-shot HTTP requests, total call deadline, and strict JSON types.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.nimbusds:nimbus-jose-jwt:10.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     // Pure QR encoder, no scanner, activity, permissions or external service.
     implementation("com.google.zxing:core:3.5.4")
