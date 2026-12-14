@@ -1,4 +1,5 @@
 """Branch-owned Android build plan and APK evidence; no distribution or secrets."""
+import base64
 import datetime
 import hashlib
 import ipaddress
@@ -15,6 +16,8 @@ import zipfile
 REPO = "sanchuang-dev/jianqu-senior-agent"
 TEST = "JIANQU_TEST_API_BASE_URL"
 PROD = "JIANQU_PROD_API_BASE_URL"
+TEST_KEYS = "JIANQU_TEST_LICENSE_PUBLIC_KEYS"
+PROD_KEYS = "JIANQU_PROD_LICENSE_PUBLIC_KEYS"
 IDENTITIES = {
     "debug": ("PREVIEW", "cn.sanchuang.jianqu"),
     "localDevelopment": ("DEV", "cn.sanchuang.jianqu.development"),
@@ -60,9 +63,27 @@ def origin(raw, name):
         raise ValueError(name + " must be a configured, non-example HTTPS origin (no path, userinfo, query, fragment or IP)") from None
 
 
-def build_plan(event, ref, repository, test="", prod=""):
+def license_keys(raw, name):
+    value = raw.strip()
+    if not value:
+        return ""
+    try:
+        keys = value.split(",")
+        if len(keys) > 4 or len(keys) != len(set(keys)):
+            raise ValueError()
+        for key in keys:
+            der = base64.b64decode(key, validate=True)
+            # Fixed uncompressed P-256 SubjectPublicKeyInfo structure.
+            if len(der) != 91 or not der.startswith(bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d03010703420004")) or base64.b64encode(der).decode() != key:
+                raise ValueError()
+        return value
+    except (ValueError, TypeError):
+        raise ValueError(name + " must contain canonical P-256 SPKI public keys") from None
+
+
+def build_plan(event, ref, repository, test="", prod="", test_keys="", prod_keys=""):
     if event == "pull_request":
-        return {"mode": "quality", "branch": None, "variants": list(IDENTITIES), "test": "", "prod": "", "configurationReady": False}
+        return {"mode": "quality", "branch": None, "variants": list(IDENTITIES), "test": "", "prod": "", "testKeys": "", "prodKeys": "", "configurationReady": False}
     if event not in ("push", "workflow_dispatch") or repository != REPO or not ref.startswith("refs/heads/"):
         raise ValueError("Not an authorized branch build")
     branch = ref[len("refs/heads/"):]
@@ -71,8 +92,11 @@ def build_plan(event, ref, repository, test="", prod=""):
     test, prod = origin(test, TEST), origin(prod, PROD)
     if test and test == prod:
         raise ValueError("TEST and PROD origins must be distinct")
-    ready = branch == "dev" or bool(test if branch == "test" else prod)
-    return {"mode": "branch", "branch": branch, "variants": [BRANCHES[branch]], "test": test, "prod": prod, "configurationReady": ready}
+    test_keys, prod_keys = license_keys(test_keys, TEST_KEYS), license_keys(prod_keys, PROD_KEYS)
+    if test_keys and prod_keys and set(test_keys.split(",")) & set(prod_keys.split(",")):
+        raise ValueError("TEST and PROD license public keys must be distinct")
+    ready = branch == "dev" or bool(test and test_keys if branch == "test" else prod and prod_keys)
+    return {"mode": "branch", "branch": branch, "variants": [BRANCHES[branch]], "test": test, "prod": prod, "testKeys": test_keys, "prodKeys": prod_keys, "configurationReady": ready}
 
 
 def endpoints(plan, variant):
@@ -92,13 +116,13 @@ def tasks(variants):
 
 def prepare():
     plan = build_plan(os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REF"], os.environ["GITHUB_REPOSITORY"],
-                      os.getenv(TEST, ""), os.getenv(PROD, ""))
+                      os.getenv(TEST, ""), os.getenv(PROD, ""), os.getenv(TEST_KEYS, ""), os.getenv(PROD_KEYS, ""))
     PLAN.parent.mkdir(parents=True, exist_ok=True)
     PLAN.write_text(json.dumps(plan), encoding="utf-8")
     name = "jianqu-" + (plan["branch"] or "pr-quality") + ("-configuration-blocked" if plan["mode"] == "branch" and not plan["configurationReady"] else "") + "-" + os.environ["GITHUB_SHA"] + "-a" + os.environ["GITHUB_RUN_ATTEMPT"]
     # Only canonical public origins, never raw variable text, cross step boundaries.
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
-        for key, value in ((TEST, plan["test"]), (PROD, plan["prod"]),
+        for key, value in ((TEST, plan["test"]), (PROD, plan["prod"]), (TEST_KEYS, plan["testKeys"]), (PROD_KEYS, plan["prodKeys"]),
                            ("JIANQU_CI_VERSION_CODE", str(10000 + int(os.environ["GITHUB_RUN_NUMBER"])) if plan["mode"] == "branch" else ""),
                            ("JIANQU_GRADLE_TASKS", tasks(plan["variants"])), ("JIANQU_ARTIFACT_NAME", name)):
             f.write(key + "=" + value + "\n")
@@ -106,7 +130,7 @@ def prepare():
         f.write("candidate=" + str(plan["mode"] == "branch" and plan["configurationReady"]).lower() + "\n")
         f.write("artifact=" + name + "\n")
     if plan["mode"] == "branch" and not plan["configurationReady"]:
-        print("::warning::Required API origin missing; quality build only; no APK will be exported.")
+        print("::warning::Required API origin or license public keys missing; quality build only; no APK will be exported.")
 
 
 def check(ok, message):
@@ -138,7 +162,9 @@ def inspect_apk(plan, variant, sha):
     source = (Path("app/build/generated/source/buildConfig") / variant / "cn/sanchuang/jianqu/BuildConfig.java").read_text(encoding="utf-8")
     expected_test, expected_prod = endpoints(plan, variant)
     for key, expected in (("BUILD_IDENTITY", identity), ("BUILD_TYPE", variant), ("APPLICATION_ID", expected_package),
-                          ("TEST_API_BASE_URL", expected_test), ("PROD_API_BASE_URL", expected_prod)):
+                          ("TEST_API_BASE_URL", expected_test), ("PROD_API_BASE_URL", expected_prod),
+                          ("TEST_LICENSE_PUBLIC_KEYS", plan["testKeys"] if variant in ("localDevelopment","protoTest") else ""),
+                          ("PROD_LICENSE_PUBLIC_KEYS", plan["prodKeys"] if variant in ("localDevelopment","release") else "")):
         check(string_field(source, key) == expected, "Unexpected generated " + key)
     sdk = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
     badging = command(str(sdk / "aapt2"), "dump", "badging", str(apk))
