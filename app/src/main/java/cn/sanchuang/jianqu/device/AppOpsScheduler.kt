@@ -70,6 +70,7 @@ internal object AppOpsScheduler {
         return scope
     }
     fun disable(context: Context, scope: String) {
+        LauncherUpgradeGate.retire(scope)
         if(control(context).getString(SCOPE,null) == scope) check(control(context).edit().remove(SCOPE).remove("execute-$scope").commit())
         WorkManager.getInstance(context).cancelUniqueWork(periodicName(scope))
         WorkManager.getInstance(context).cancelUniqueWork(immediateName(scope))
@@ -91,6 +92,10 @@ internal object AppOpsScheduler {
             val credential = (store.credential() as? CredentialRead.Present)?.credential ?: return AppOpsWire.Result.Rejected("identity_changed")
             fun current() = !stopped() && prefs.getString(SCOPE,null) == scope && identity(context)?.second == scope &&
                 (store.credential() as? CredentialRead.Present)?.credential?.token == credential.token
+            if(!current()) return AppOpsWire.Result.Rejected("identity_changed")
+            // License refresh shares the existing background cycle; never grants a task permit.
+            try { LeaseSync.refreshInWorker(context,store,credential,::current) }
+            catch (_: Exception) { /* Maintenance remains independent of lease sync failure. */ }
             if(!current()) return AppOpsWire.Result.Rejected("identity_changed")
             val journal = AppOpsJournal(AtomicAppOpsStorage(context,scope),scope)
             val client = DeviceHttpsClient(store.binding)

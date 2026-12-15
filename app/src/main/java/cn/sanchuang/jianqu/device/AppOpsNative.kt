@@ -92,6 +92,8 @@ internal class AppOpsNative(private val context: Context, private val scope: Str
             throw e
         }
     }
+    fun prepared(id: Int, packageName: String): Boolean = installer.getSessionInfo(id)?.let { !it.isSealed && it.appPackageName==packageName }==true
+
     fun abandonUnsubmitted(id: Int) {
         // Never abandon a session that may have been committed.
         val session = installer.getSessionInfo(id) ?: return
@@ -113,7 +115,7 @@ internal class AppOpsNative(private val context: Context, private val scope: Str
     fun submit(task: JsonObject, session: Int?, permit: AppOpsPermit, current: () -> Boolean): Boolean {
         val id=AppOpsWire.taskId(task)
         val pending=sender(task,session)
-        if(!permit.consume(id,AppOpsWire.seq(task),android.os.SystemClock.elapsedRealtime()){ current() && owner() }) {
+        if(!permit.consume(id,AppOpsWire.seq(task),android.os.SystemClock::elapsedRealtime){ current() && owner() }) {
             pending.cancel()
             return false
         }

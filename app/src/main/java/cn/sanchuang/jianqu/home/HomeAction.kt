@@ -6,9 +6,9 @@ import cn.sanchuang.jianqu.R
 internal enum class HomeAction(val title: String, val iconRes: Int, val header: Boolean = false) {
     FAMILY_CALL("家人通话", R.drawable.jq_home_contacts),
     CONTENT_ALBUM("家庭相册", R.drawable.jq_home_album),
-    CONTENT_VIDEO("影视节目", R.drawable.jq_home_video),
+    CONTENT_AV("影音娱乐", R.drawable.jq_home_video),
     STOREFRONT("本地生活", R.drawable.jq_home_shopping),
-    CONTENT_MUSIC("音乐戏曲", R.drawable.jq_home_music_opera),
+    LIFE_BENEFITS("生活福利", R.drawable.jq_home_benefits),
     CONTENT_HEALTH("健康中心", R.drawable.jq_home_health),
     CONTENT_NEWS("建政栏目", R.drawable.jq_home_governance),
     SERVICES("我的服务", R.drawable.jq_home_my_services),

@@ -1,0 +1,1 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.sanchuang.jianqu.authprobe"><uses-sdk android:minSdkVersion="30" android:targetSdkVersion="33"/><application android:label="Jianqu AUTH isolated probe" android:allowBackup="false"/><instrumentation android:name=".Probe" android:targetPackage="cn.sanchuang.jianqu.authprobe"/></manifest>

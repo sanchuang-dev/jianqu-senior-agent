@@ -9,6 +9,6 @@ internal object JianquPageNavigation {
         }
 
     fun path(vararg ancestors: String): String =
-        (listOf("桌面") + ancestors.filter { it.isNotBlank() && it != "桌面" })
+        ancestors.filter { it.isNotBlank() && it != "桌面" }
             .joinToString(" › ")
 }

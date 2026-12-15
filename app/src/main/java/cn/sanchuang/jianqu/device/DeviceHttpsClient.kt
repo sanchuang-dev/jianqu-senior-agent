@@ -122,18 +122,13 @@ internal class DeviceHttpsClient(private val binding: DeviceBinding) {
         return call
     }
 
-    internal fun admissionRequest(credential: DeviceCredential): Request {
-        require(credential.binding == binding)
-        return Request.Builder().url(binding.origin + "/api/device/v1/admission")
-            .header("X-Jianqu-Environment", binding.environment.name)
-            .header("Authorization", "Bearer " + credential.token)
-            .header("Accept", "application/json")
-            .header("Cache-Control", "no-store")
-            .get().build()
+    internal fun leaseLicenseRequest(credential: DeviceCredential, nonce: String): Request {
+        require(parseDeviceUuid(nonce)?.version() == 4)
+        return authenticated(credential,"/lease-license").header("X-Jianqu-License-Nonce",nonce).get().build()
     }
 
-    fun admission(credential: DeviceCredential, completed: (AdmissionResult) -> Unit): Call {
-        val call = client.newCall(admissionRequest(credential))
+    fun leaseLicense(credential: DeviceCredential, nonce: String, completed: (AdmissionResult) -> Unit): Call {
+        val call = client.newCall(leaseLicenseRequest(credential,nonce))
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 completed(AdmissionResult.Failed(when (e) {
@@ -146,7 +141,7 @@ internal class DeviceHttpsClient(private val binding: DeviceBinding) {
                 val result = try {
                     response.use { r ->
                         val w = readResponse(r)
-                        AdmissionWire.decode(credential, w.status, w.requestId, w.noStore, w.isJson, w.retryAfter, w.body)
+                        LeaseLicenseWire.decode(credential, nonce, w.status, w.requestId, w.noStore, w.isJson, w.retryAfter, w.body)
                     }
                 } catch (_: InterruptedIOException) { AdmissionResult.Failed(AdmissionFailure.TIMEOUT) }
                 catch (_: Exception) { AdmissionResult.Failed(AdmissionFailure.RESPONSE) }
@@ -156,6 +151,15 @@ internal class DeviceHttpsClient(private val binding: DeviceBinding) {
         return call
     }
 
+
+    fun leaseLicenseBlocking(credential: DeviceCredential, nonce: String): AdmissionResult = try {
+        client.newCall(leaseLicenseRequest(credential,nonce)).execute().use { r ->
+            val w = readResponse(r)
+            LeaseLicenseWire.decode(credential,nonce,w.status,w.requestId,w.noStore,w.isJson,w.retryAfter,w.body)
+        }
+    } catch (_: SSLException) { AdmissionResult.Failed(AdmissionFailure.TLS) }
+      catch (_: InterruptedIOException) { AdmissionResult.Failed(AdmissionFailure.TIMEOUT) }
+      catch (_: Exception) { AdmissionResult.Failed(AdmissionFailure.NETWORK) }
 
     private fun authenticated(credential: DeviceCredential, path: String): Request.Builder {
         require(credential.binding == binding)
@@ -283,7 +287,8 @@ internal class DeviceHttpsClient(private val binding: DeviceBinding) {
         val target = AppOpsApkTarget.from(task)
         require(credential.binding == binding)
         require(AppOpsWire.status(task) in setOf("CLAIMED","DOWNLOADING","READY"))
-        if (target.packageName == context.packageName) return AppOpsDownloadResult.Rejected("INVALID_APK")
+        if ((target.packageName == context.packageName) != target.selfUpdate ||
+            target.selfUpdate && !LauncherSelfUpdate.isFormalTarget(context,credential,task)) return AppOpsDownloadResult.Rejected("INVALID_APK")
         if (!current()) return AppOpsDownloadResult.Rejected("STOP_REQUESTED")
         var file: java.io.File? = null
         var verified = false

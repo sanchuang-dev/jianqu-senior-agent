@@ -128,6 +128,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - 不为了一个简单状态机引入通用框架；也不要为了“零依赖”重复实现成熟安全协议。
 - 第三方 SDK 必须有退出/失败路径，不能让 Launcher 基础 HOME 被外部服务拖死。
 
+### DEVICE-AUTH 客户端
+
+- 新版消费 BCM DEVICE-API-V1 的 lease-license，旧 admission 75 秒准入逻辑已退出新版客户端。公钥为每环境逗号分隔的 P-256 SPKI DER 标准 Base64（JIANQU_TEST_LICENSE_PUBLIC_KEYS、JIANQU_PROD_LICENSE_PUBLIC_KEYS）；受信构建绑定环境 origin，禁止共享密钥。CI 缺正式环境公钥时仅质量构建、不导出候选 APK。公钥先行更新，后端签发切换再移除旧钥；私钥不进入 APK。运行时使用 Nimbus JOSE+JWT 10.11.1（AUTH-01 真机验证）、AndroidKeyStore AES-GCM + AtomicFile、BOOT_COUNT 和 elapsedRealtime。未知/不同 boot 在线核验；有效授权内网络错误不锁机。服务端契约以 BCM 为唯一真相源。
+- 既有前台 60s 与 APP-OPS WorkManager 15min 周期共享单飞准入同步，授权不充当运维 permit。无 GMS 或额外调度器。隔离测试用签名 fixture，不进入产品 APK；真实双端 HTTP/弱网验收仍需 AUTH-04。
+
 ### APP-OPS 客户端基础
 
 - APP-OPS 05 使用既有 DeviceHttpsClient、设备 Keystore、严格 JSON 投影与 AtomicFile journal（按环境、origin、设备、installationId 和凭证代际隔离）。AndroidX WorkManager 固定 2.10.2，兼容 compileSdk 35；周期唯一工作 >=15 分钟，前台 60 秒仅触发同一入口，不依赖 Android INTERNET VALIDATED，实际 BCM HTTPS 请求与有限退避判断业务可达性。没有第二套调度器。

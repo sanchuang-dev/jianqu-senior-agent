@@ -11,9 +11,9 @@ internal class AppOpsPermit private constructor(
     private val deadline: Long
 ) {
     private val used = AtomicBoolean(false)
-    fun consume(id: String, expectedSeq: Long, now: Long, current: () -> Boolean): Boolean {
+    fun consume(id: String, expectedSeq: Long, now: () -> Long, current: () -> Boolean): Boolean {
         if (id != taskId || expectedSeq != seq || !used.compareAndSet(false,true)) return false
-        return now < deadline && current()
+        return now() < deadline && current() && now() < deadline
     }
 
     companion object {
@@ -21,7 +21,7 @@ internal class AppOpsPermit private constructor(
             AppOpsWire.validateTask(task)
             require(AppOpsWire.status(task) in setOf("READY","AWAITING_USER"))
             require(!task.getValue("stopRequested").jsonPrimitive.boolean)
-            require(task.getValue("action").jsonPrimitive.content != "SELF_UPDATE")
+            require(task.getValue("action").jsonPrimitive.content != "SELF_UPDATE" || AppOpsWire.status(task)=="READY")
             return buildJsonObject {
                 put("eventId",UUID.randomUUID().toString())
                 put("expectedEventSeq",AppOpsWire.seq(task))

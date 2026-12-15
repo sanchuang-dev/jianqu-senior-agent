@@ -6,7 +6,7 @@ import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.provider.Settings
+import java.util.UUID
 import cn.sanchuang.jianqu.device.*
 import cn.sanchuang.jianqu.environment.BuildEnvironment
 import cn.sanchuang.jianqu.environment.EndpointStatus
@@ -33,11 +33,13 @@ internal fun remoteDeviceAccess(context: Context, environment: RuntimeEnvironmen
 internal class RemoteDeviceAccess(
     private val app: Context,
     private val binding: DeviceBinding,
-    private val readAdmission: ((DeviceCredential, (AdmissionResult) -> Unit) -> (() -> Unit))? = null
+    private val keys: LicenseKeys = LicenseKeys.configured(binding),
+    private val readAdmission: ((DeviceCredential, String, (AdmissionResult) -> Unit) -> (() -> Unit))? = null
 ) : DeviceAccessSource {
     private val main = Handler(Looper.getMainLooper())
     private val client = DeviceHttpsClient(binding)
     private val identity = DevicePairing(app, binding, client)
+    private val licenses = LeaseLicenseStore(app,binding)
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val limit = app.getSharedPreferences("jianqu_admission_limit_" + binding.storageKey, Context.MODE_PRIVATE)
     private var retryAt = restoreLimit()
@@ -57,7 +59,7 @@ internal class RemoteDeviceAccess(
     private var checkout: RemoteCheckout? = null
     private var checkoutCredential: DeviceCredential? = null
     private class Read(val sequence: Long, val epoch: Long, val credential: DeviceCredential,
-                       val start: Long, val callbacks: MutableList<() -> Unit>) {
+                       val start: Long, val boot: Int, val nonce: String, val callbacks: MutableList<() -> Unit>) {
         var cancel: (() -> Unit)? = null
     }
     private var read: Read? = null
@@ -70,7 +72,7 @@ internal class RemoteDeviceAccess(
     }
     private val poll = Runnable { if (foreground && !closed) requestRefresh {} }
     private val expiry = Runnable {
-        if (foreground && !closed && state == DeviceAccess.ACTIVE) {
+        if (foreground && !closed && state.allowsHome) {
             if (AdmissionTrust.isActive(deadline, now())) scheduleExpiry()
             else {
                 expireGrant()
@@ -85,6 +87,7 @@ internal class RemoteDeviceAccess(
                 invalidateRead()
                 selectedCredential = credential
                 lastSnapshot = null
+                licenses.invalidate()
                 credentialEpoch++
                 syncCheckout(credential)
                 deny(if (credential == null) DeviceAccess.OFFLINE_BLOCKED else DeviceAccess.CHECKING,
@@ -102,12 +105,15 @@ internal class RemoteDeviceAccess(
         if (a == null || b == null) a == null && b == null
         else a.binding == b.binding && a.deviceId == b.deviceId && a.token == b.token
     private fun online() = connectivity.activeNetwork != null
-    private fun boot() = Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1)
+    private fun boot() = licenses.boot()
     private fun restoreLimit(): Long {
         val delay = limit.getLong("delay", 0).coerceIn(0, Long.MAX_VALUE / 2)
         val count = boot()
-        return if (delay == 0L) 0 else if (count >= 0 && limit.getInt("boot", -2) == count)
-            limit.getLong("deadline", 0) else now() + delay
+        if (delay == 0L) return 0
+        if (count >= 0 && limit.getInt("boot", -2) == count) return limit.getLong("deadline", 0)
+        val end = now() + delay
+        limit.edit().putLong("deadline",end).putInt("boot",count).commit()
+        return end
     }
     private fun recordLimit(seconds: Long): Boolean {
         val delay = seconds * 1000
@@ -121,11 +127,36 @@ internal class RemoteDeviceAccess(
 
     override fun current(): DeviceAccess {
         if (closed || !foreground) return DeviceAccess.OFFLINE_BLOCKED
-        if (state == DeviceAccess.ACTIVE) {
-            if (!online()) deny(DeviceAccess.OFFLINE_BLOCKED, "网络已断开，请连接网络后重新验证。")
-            else if (!AdmissionTrust.isActive(deadline, now())) expireGrant()
+        if (state.allowsHome) {
+            if (!AdmissionTrust.isActive(deadline, now())) expireGrant()
         }
         return state
+    }
+
+    private fun restoreGrant(credential: DeviceCredential?) {
+        deny(DeviceAccess.OFFLINE_BLOCKED,"请连接网络核验设备授权，勿重复付款。")
+        val installation = identity.installationId() ?: return
+        val c = credential ?: return
+        val record = licenses.read(c,installation) ?: return
+        lastSnapshot = record.snapshot
+        if (record.snapshot.state != RemoteLeaseState.ACTIVE) {
+            // The last server denial is a fact, but a new checkout requires live server confirmation.
+            return
+        }
+        val end = record.deadline(c,installation,keys,boot(),now())
+        if (end != null) {
+            state = if (online()) DeviceAccess.ACTIVE else DeviceAccess.OFFLINE_VALID
+            reason = ""
+            deadline = end
+            leaseEndsAt = record.snapshot.leaseExpiresAt?.let { record.start + (it-record.snapshot.serverTime) }
+            scheduleExpiry()
+        }
+    }
+    private fun syncFailed(message: String) {
+        if (state.allowsHome && AdmissionTrust.isActive(deadline,now())) {
+            state = DeviceAccess.OFFLINE_VALID
+            reason = ""
+        } else deny(DeviceAccess.OFFLINE_BLOCKED,message)
     }
 
     private fun publish() { if (foreground && !closed) changed?.invoke() }
@@ -140,7 +171,7 @@ internal class RemoteDeviceAccess(
         val expired = leaseEndsAt?.let { now() >= it } == true
         deny(if (expired) DeviceAccess.EXPIRED else DeviceAccess.OFFLINE_BLOCKED,
             if (expired) "设备租赁已到期，续租服务尚未接入，请联系运营。"
-            else "授权验证已超时，请重新检查设备状态。")
+            else "离线授权已到期，请连接网络核验，勿重复付款。")
     }
     private fun scheduleExpiry() {
         main.removeCallbacks(expiry)
@@ -160,6 +191,7 @@ internal class RemoteDeviceAccess(
         val old = read
         read = null
         sequence++
+        if (old != null) LeaseSync.release(binding)
         old?.cancel?.invoke()
         old?.callbacks?.clear()
     }
@@ -167,7 +199,7 @@ internal class RemoteDeviceAccess(
         invalidateRead()
         client.networkChanged()
         networkRecoveryPending = true
-        deny(DeviceAccess.OFFLINE_BLOCKED, "网络已断开，请连接网络后重新验证。")
+        syncFailed("网络已断开，请连接网络后重新验证。")
         publish()
         schedulePoll(now())
     }
@@ -186,6 +218,13 @@ internal class RemoteDeviceAccess(
         if (closed) return
         background()
         foreground = true
+        LeaseSync.foreground(binding,true) {
+            if (foreground && !closed) {
+                restoreGrant(identity.credential())
+                requestRefresh {}
+                publish()
+            }
+        }
         this.changed = changed
         val credential = identity.credential()
         if (!same(credential, selectedCredential)) lastSnapshot = null
@@ -193,7 +232,7 @@ internal class RemoteDeviceAccess(
         credentialEpoch++
         syncCheckout(credential)
         checkout?.foreground()
-        deny(DeviceAccess.CHECKING, "正在重新验证设备状态。")
+        restoreGrant(credential)
         var observedNetwork = connectivity.activeNetwork
         val watcher = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
@@ -219,13 +258,14 @@ internal class RemoteDeviceAccess(
         try { connectivity.registerDefaultNetworkCallback(watcher) }
         catch (_: RuntimeException) {
             callback = null
-            deny(DeviceAccess.OFFLINE_BLOCKED, "无法监测网络状态，请重新打开应用。")
+            syncFailed("无法监测网络状态，请重新打开应用。")
         }
         requestRefresh {}
     }
 
     override fun background() {
         foreground = false
+        LeaseSync.foreground(binding,false)
         changed = null
         checkout?.background()
         val old = callback
@@ -243,6 +283,7 @@ internal class RemoteDeviceAccess(
         if (!same(credential, selectedCredential)) {
             selectedCredential = credential
             lastSnapshot = null
+            licenses.invalidate()
             credentialEpoch++
             syncCheckout(credential)
             deny(DeviceAccess.CHECKING, "正在验证新设备凭证。")
@@ -251,24 +292,29 @@ internal class RemoteDeviceAccess(
             deny(DeviceAccess.OFFLINE_BLOCKED, "本机尚无可用设备凭证。")
             publish(); delivered(); return
         }
+        if (boot() >= 0) retryAt = maxOf(retryAt,restoreLimit())
         if (now() < retryAt) {
-            deny(DeviceAccess.OFFLINE_BLOCKED, "后台请求频繁，请等待后重新检查。")
+            syncFailed("后台请求频繁，请等待后重新检查。")
             schedulePoll(now()); publish(); delivered(); return
         }
-        if (callback == null || !online()) {
-            deny(DeviceAccess.OFFLINE_BLOCKED, "网络不可用，请连接网络后重新验证。")
+        if (!online()) {
+            syncFailed("网络不可用，请连接网络后重新验证。")
             schedulePoll(now()); publish(); delivered(); return
         }
-        if (current() != DeviceAccess.ACTIVE) deny(DeviceAccess.CHECKING, "正在验证设备租赁状态。")
-        val request = Read(++sequence, credentialEpoch, credential, now(), mutableListOf(delivered))
+        if (!LeaseSync.acquire(binding)) {
+            schedulePoll(now(),true); publish(); delivered(); return
+        }
+        // Background work may have refreshed the persisted grant immediately before resume.
+        if (!current().allowsHome && state !in setOf(DeviceAccess.NOT_RENTED,DeviceAccess.EXPIRED)) restoreGrant(credential)
+        val request = Read(++sequence, credentialEpoch, credential, now(), boot(), UUID.randomUUID().toString(), mutableListOf(delivered))
         read = request
         main.postDelayed(requestTimeout, AdmissionTrust.REQUEST_TIMEOUT_MS)
         publish()
         request.cancel = try {
             val deliver: (AdmissionResult) -> Unit = { result -> main.post { complete(request, result) } }
-            if (readAdmission != null) readAdmission.invoke(credential, deliver)
+            if (readAdmission != null) readAdmission.invoke(credential, request.nonce, deliver)
             else {
-                val call = client.admission(credential, deliver)
+                val call = client.leaseLicense(credential, request.nonce, deliver)
                 val cancel: () -> Unit = { call.cancel() }
                 cancel
             }
@@ -283,17 +329,18 @@ internal class RemoteDeviceAccess(
             request.epoch != credentialEpoch) return
         main.removeCallbacks(requestTimeout)
         read = null
+        LeaseSync.release(binding)
         val listeners = request.callbacks.toList()
         request.callbacks.clear()
         var reconnectRetry = false
         if (!identity.matches(request.credential)) {
+            licenses.invalidate()
             deny(DeviceAccess.OFFLINE_BLOCKED, "设备凭证已变化，请重新验证。")
-        } else if (!online()) {
-            deny(DeviceAccess.OFFLINE_BLOCKED, "网络已断开，请连接网络后重新验证。")
-        } else if (now() - request.start >= AdmissionTrust.REQUEST_TIMEOUT_MS) {
-            deny(DeviceAccess.OFFLINE_BLOCKED, "设备验证超时，请重新检查。")
+        } else if (now() - request.start >= AdmissionTrust.REQUEST_TIMEOUT_MS || request.boot != boot()) {
+            syncFailed("设备验证超时，请重新检查。")
         } else when (result) {
             is AdmissionResult.Rejected -> {
+                licenses.invalidate()
                 deny(DeviceAccess.OFFLINE_BLOCKED, "设备凭证失效，请联系运营。")
                 identity.reject(request.credential, result.reason)
                 selectedCredential = null
@@ -306,7 +353,7 @@ internal class RemoteDeviceAccess(
                     (result.reason == AdmissionFailure.TIMEOUT || result.reason == AdmissionFailure.NETWORK)
                 if (reconnectRetry) client.networkChanged()
                 val limitSaved = result.reason != AdmissionFailure.LIMITED || recordLimit(result.retrySeconds)
-                deny(DeviceAccess.OFFLINE_BLOCKED, if (!limitSaved) "无法保存后台等待状态，请联系设备提供方。" else when (result.reason) {
+                syncFailed(if (!limitSaved) "无法保存后台等待状态，请联系设备提供方。" else when (result.reason) {
                     AdmissionFailure.INPUT -> "设备请求配置有误，请联系设备提供方。"
                     AdmissionFailure.ENVIRONMENT -> "后台环境不一致，请联系设备提供方。"
                     AdmissionFailure.LIMITED -> "后台请求频繁，请等待后重新检查。"
@@ -318,28 +365,33 @@ internal class RemoteDeviceAccess(
                 })
             }
             is AdmissionResult.Snapshot -> {
-                val previous = lastSnapshot
-                if (!AdmissionTrust.accepts(previous, result)) {
-                    deny(DeviceAccess.OFFLINE_BLOCKED, "后台返回了不一致的授权快照，请联系设备提供方。")
+                val installation = identity.installationId()
+                val previous = installation?.let { licenses.read(request.credential,it)?.snapshot } ?: lastSnapshot
+                if (installation == null || result.nonce != request.nonce || !LeaseLicense.fresh(previous,result)) {
+                    syncFailed("后台返回了不一致的授权快照，请联系设备提供方。")
                 } else if (!identity.verified(request.credential)) {
-                    deny(DeviceAccess.OFFLINE_BLOCKED, "无法确认凭证安全存储，请联系运营。")
-                } else {
+                    licenses.invalidate()
+                    deny(DeviceAccess.OFFLINE_BLOCKED,"无法确认凭证安全存储，请联系运营。")
+                } else if (result.state != RemoteLeaseState.ACTIVE) {
+                    val saved = licenses.write(request.credential,installation,
+                        LeaseLicenseStore.Record(result,null,request.nonce,request.boot,request.start))
                     lastSnapshot = result
-                    when (result.state) {
-                    RemoteLeaseState.NOT_RENTED -> deny(DeviceAccess.NOT_RENTED, "本机尚未租赁。租赁服务尚未接入，请联系运营。")
-                    RemoteLeaseState.EXPIRED -> deny(DeviceAccess.EXPIRED, "设备租赁已到期，续租服务尚未接入，请联系运营。")
-                    RemoteLeaseState.ACTIVE -> {
-                        val end = AdmissionTrust.deadline(result, request.start, now())
-                        if (end == null) deny(DeviceAccess.OFFLINE_BLOCKED, "本次授权已过期，请重新检查。")
-                        else {
-                            state = DeviceAccess.ACTIVE
-                            reason = ""
-                            deadline = end
-                            leaseEndsAt = request.start + minOf(result.leaseExpiresAt!! - result.serverTime,
-                                AdmissionTrust.MAX_TRUST_MS + 1)
-                            scheduleExpiry()
-                        }
-                    }
+                    deny(if (!saved) DeviceAccess.OFFLINE_BLOCKED else if (result.state == RemoteLeaseState.EXPIRED) DeviceAccess.EXPIRED else DeviceAccess.NOT_RENTED,
+                        if (!saved) "无法保存授权状态，请联系运营。" else if (result.state == RemoteLeaseState.EXPIRED) "设备租赁已到期，请续租。" else "本机尚未租赁。")
+                } else {
+                    val span = result.license?.let { LeaseLicense.verify(it,request.credential,installation,request.nonce,result,keys) }
+                    val end = span?.let { LeaseLicense.deadline(request.start,now(),it,request.boot) }
+                    if (end == null) syncFailed("未能验证后台许可证，请连接网络后重试，勿重复付款。")
+                    else if (!licenses.write(request.credential,installation,
+                            LeaseLicenseStore.Record(result,result.license,request.nonce,request.boot,request.start))) {
+                        deny(DeviceAccess.OFFLINE_BLOCKED,"无法保存安全授权，请联系运营。")
+                    } else {
+                        lastSnapshot = result
+                        state = DeviceAccess.ACTIVE
+                        reason = ""
+                        deadline = end
+                        leaseEndsAt = request.start + (result.leaseExpiresAt!! - result.serverTime)
+                        scheduleExpiry()
                     }
                 }
             }

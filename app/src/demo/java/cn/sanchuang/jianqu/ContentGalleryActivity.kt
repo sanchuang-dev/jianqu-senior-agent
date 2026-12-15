@@ -42,16 +42,15 @@ class ContentGalleryActivity : Activity() {
 
     private val section by lazy {
         when (intent.getStringExtra(EXTRA_SECTION)) {
-            ALBUM, VIDEO, MUSIC, HEALTH, NEWS -> intent.getStringExtra(EXTRA_SECTION)!!
+            ALBUM, VIDEO, HEALTH, NEWS -> intent.getStringExtra(EXTRA_SECTION)!!
             else -> VIDEO
         }
     }
     private val library = mapOf(
         VIDEO to listOf(
             DemoEntry("演示片单 A", "录播", "续播待接入", "录播详情及续播入口示范，没有视频资源或历史进度。"),
-            DemoEntry("演示节目 B", "直播", "直播源未接通", "演示直播节目的栏目标签；没有实际直播流。")
-        ),
-        MUSIC to listOf(
+            DemoEntry("演示节目 B", "直播", "直播源未接通", "演示直播节目的栏目标签；没有实际直播流。"),
+            DemoEntry("演示音乐", "音乐", "音频未接入", "音乐曲目的界面示意，不包含真实录音。"),
             DemoEntry("演示音频 A", "戏曲", "音频未接入", "戏曲曲目资料页及播放控制的结构示意。"),
             DemoEntry("演示音频 B", "评书", "音频未接入", "评书章节与返回操作示意，不包含任何录音。")
         ),
@@ -139,8 +138,8 @@ class ContentGalleryActivity : Activity() {
 
     private fun title() = when (section) {
         ALBUM -> "家庭相册"
-        VIDEO -> "影视节目"
-        MUSIC -> "音乐戏曲"
+        VIDEO -> "影音娱乐"
+        MUSIC -> "影音娱乐"
         HEALTH -> "健康讲座"
         else -> "建政栏目"
     }
@@ -163,7 +162,7 @@ class ContentGalleryActivity : Activity() {
 
     private fun description() = when (section) {
         ALBUM -> "来源未确定，尚未授权访问私人照片。"
-        VIDEO -> "影视列表、录播与直播的界面模板。"
+        VIDEO -> "影视、直播、音乐、戏曲与评书。内容服务尚未接入。"
         MUSIC -> "戏曲、评书的音频内容界面模板。"
         HEALTH -> "区分科普与广告，课程来源尚待核实。"
         else -> "事实和评论独立标注，来源与日期需审核。"
@@ -255,7 +254,7 @@ class ContentGalleryActivity : Activity() {
     private fun contentEntries() = library[section].orEmpty()
 
     private fun categories(): List<String> = when (section) {
-        VIDEO -> listOf("全部", "录播", "直播")
+        VIDEO -> listOf("全部", "录播", "直播", "音乐", "戏曲", "评书")
         MUSIC -> listOf("全部", "戏曲", "评书")
         HEALTH -> listOf("全部", "科普", "广告待审")
         NEWS -> listOf("全部", "事实示意", "评论示意")

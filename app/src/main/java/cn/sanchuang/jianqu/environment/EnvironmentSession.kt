@@ -85,6 +85,9 @@ internal class EnvironmentSession private constructor(context: Context) {
         if (services.pairing()?.submitting == true) return "设备配对正在提交，请等待结果后再切换环境"
         // Drop old observers before closing the previous provider.
         visibilityEpoch++
+        environment?.let { old -> cn.sanchuang.jianqu.device.DeviceBinding.from(policy,old)?.let { binding ->
+            cn.sanchuang.jianqu.device.LeaseLicenseStore(app,binding).invalidate()
+        } }
         services.close()
         check(selection.switch(target, pending))
         prefs?.edit()?.putString("selection", target.name)?.apply()

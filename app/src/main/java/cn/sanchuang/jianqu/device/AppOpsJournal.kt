@@ -15,7 +15,9 @@ internal data class AppOpsRecord(
     val pendingReceipt: JsonObject? = null,
     val sessionId: Int? = null,
     val submitIntent: Boolean = false,
-    val downloadAttempts: Int = 0
+    val downloadAttempts: Int = 0,
+    val preparedComplete: Boolean = false,
+    val submittedFromVersion: Long? = null
 )
 internal interface AppOpsStorage {
     fun read(): String?
@@ -57,7 +59,7 @@ internal class AppOpsJournal(private val storage: AppOpsStorage, private val sco
         val s = storage.read() ?: return null
         val o = AppOpsWire.parseObject(s)
         val required=setOf("scope","task","pendingReceipt","sessionId","submitIntent")
-        require(o.keys==required || o.keys==required+"downloadAttempts")
+        require(o.keys.containsAll(required) && o.keys.all { it in required || it in setOf("downloadAttempts","preparedComplete","submittedFromVersion") })
         require(o["scope"] == JsonPrimitive(scope))
         val t = AppOpsWire.validateTask(o.getValue("task").jsonObject)
         val receipt = o["pendingReceipt"]?.takeUnless{it == JsonNull}?.jsonObject?.let(AppOpsWire::validateReceipt)
@@ -68,12 +70,17 @@ internal class AppOpsJournal(private val storage: AppOpsStorage, private val sco
         if(receipt != null) require(AppOpsWire.receiptSeq(receipt) == AppOpsWire.seq(t)+1)
         val attempts=o["downloadAttempts"]?.jsonPrimitive?.let { require(!it.isString);it.int } ?: 0
         require(attempts in 0..3)
-        return AppOpsRecord(t,receipt,session,intent,attempts)
+        val prepared=o["preparedComplete"]?.jsonPrimitive?.let { require(!it.isString);it.boolean } ?: false
+        val from=o["submittedFromVersion"]?.takeUnless{it==JsonNull}?.jsonPrimitive?.let { require(!it.isString);it.long.also { n -> require(n>0) } }
+        require(!prepared || session!=null)
+        require(from==null || intent && t.getValue("action").jsonPrimitive.content=="SELF_UPDATE" && session!=null)
+        return AppOpsRecord(t,receipt,session,intent,attempts,prepared,from)
     }
     private fun save(r: AppOpsRecord) {
         storage.write(buildJsonObject {
             put("scope",scope); put("task",r.task); put("pendingReceipt",r.pendingReceipt ?: JsonNull)
             put("sessionId",r.sessionId?.let(::JsonPrimitive) ?: JsonNull); put("submitIntent",r.submitIntent); put("downloadAttempts",r.downloadAttempts)
+            put("preparedComplete",r.preparedComplete);put("submittedFromVersion",r.submittedFromVersion?.let(::JsonPrimitive) ?: JsonNull)
         }.toString())
     }
 
@@ -88,7 +95,7 @@ internal class AppOpsJournal(private val storage: AppOpsStorage, private val sco
             require(listOf("action","appId","packageName","versionId","target","expectedInstalledVersionCode","expectedSignerSha256","createdAt").all { old.task[it] == task[it] })
             require(AppOpsWire.status(old.task) !in AppOpsWire.terminal || old.task == task)
         }
-        return AppOpsRecord(task,sessionId=old?.sessionId,submitIntent=old?.submitIntent ?: false,downloadAttempts=old?.downloadAttempts ?: 0).also(::save)
+        return (old?.copy(task=task) ?: AppOpsRecord(task)).also(::save)
     }
 
     fun beginDownload(): AppOpsRecord {
@@ -99,18 +106,25 @@ internal class AppOpsJournal(private val storage: AppOpsStorage, private val sco
     fun prepareSession(id: Int): AppOpsRecord {
         val r=requireNotNull(load())
         require(id>=0 && r.sessionId==null && !r.submitIntent && r.pendingReceipt==null && AppOpsWire.status(r.task)=="READY")
-        return r.copy(sessionId=id).also(::save)
+        return r.copy(sessionId=id,preparedComplete=false).also(::save)
+    }
+    fun markPrepared() {
+        val r=requireNotNull(load())
+        require(r.sessionId!=null && !r.submitIntent && r.pendingReceipt==null && AppOpsWire.status(r.task)=="READY")
+        save(r.copy(preparedComplete=true))
     }
     fun clearPreparedSession() {
         val r=requireNotNull(load())
         require(!r.submitIntent)
-        save(r.copy(sessionId=null))
+        save(r.copy(sessionId=null,preparedComplete=false))
     }
-    fun markSubmitIntent(): AppOpsRecord {
+    fun markSubmitIntent(fromVersion: Long? = null): AppOpsRecord {
         val r=requireNotNull(load())
         require(!r.submitIntent && r.pendingReceipt==null && AppOpsWire.status(r.task)=="AUTHORIZED")
         require((r.task.getValue("action").jsonPrimitive.content=="UNINSTALL")== (r.sessionId==null))
-        return r.copy(submitIntent=true).also(::save)
+        val self=r.task.getValue("action").jsonPrimitive.content=="SELF_UPDATE"
+        require(if(self) r.preparedComplete && fromVersion!=null && fromVersion>0 && fromVersion<AppOpsApkTarget.from(r.task).versionCode else fromVersion==null)
+        return r.copy(submitIntent=true,submittedFromVersion=fromVersion).also(::save)
     }
 
     /** Only the executor may provide real receipts. This method never fabricates a status. */
@@ -137,11 +151,11 @@ internal class AppOpsJournal(private val storage: AppOpsStorage, private val sco
         storage.clear()
     }
     companion object {
-        fun event(seq: Long, status: String, reason: String?, observation: JsonObject? = null, sessionId: Int?=null, systemStatus: Int?=null): JsonObject =
+        fun event(seq: Long, status: String, reason: String?, observation: JsonObject? = null, sessionId: Int?=null, systemStatus: Int?=null, health: JsonObject?=null): JsonObject =
             AppOpsWire.validateReceipt(buildJsonObject {
                 put("eventId",UUID.randomUUID().toString()); put("eventSeq",seq); put("status",status)
                 put("observation",observation ?: JsonNull); put("sessionId",sessionId?.let(::JsonPrimitive) ?: JsonNull); put("systemStatus",systemStatus?.let(::JsonPrimitive) ?: JsonNull)
-                put("reason",reason?.let(::JsonPrimitive) ?: JsonNull); put("health",JsonNull)
+                put("reason",reason?.let(::JsonPrimitive) ?: JsonNull); put("health",health ?: JsonNull)
             })
     }
 }
