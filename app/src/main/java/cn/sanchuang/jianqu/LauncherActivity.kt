@@ -299,6 +299,9 @@ class LauncherActivity : Activity() {
 
     private fun openQuickAction(destination: HomeAction) {
         if (!admit()) return
+        if(!session.allowsPrototype && destination in setOf(HomeAction.CONTENT_AV,HomeAction.CONTENT_NEWS,HomeAction.STOREFRONT,HomeAction.SERVICES,HomeAction.CONTENT_HEALTH,HomeAction.LIFE_BENEFITS)) {
+            startActivity(Intent(this,LifeBenefitsActivity::class.java).putExtra(LifeBenefitsActivity.EXTRA_COLUMN,destination.name));return
+        }
         if (destination != HomeAction.ALL_APPS && destination != HomeAction.SETTINGS && !prototypeAvailable()) return
         when (destination) {
             HomeAction.ALL_APPS -> showAllApps()
