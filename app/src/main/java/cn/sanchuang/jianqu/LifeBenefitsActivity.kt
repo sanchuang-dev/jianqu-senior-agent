@@ -54,14 +54,23 @@ class LifeBenefitsActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
-        if(!session.current().allowsHome){finish();return}
-        if(session.allowsPrototype)return
+        if(session.allowsPrototype){
+            if(!session.current().allowsHome)finish()
+            return
+        }
+        // HOME's onPause releases the shared foreground grant. Restore the
+        // validated session before checking access in the incoming Activity.
         active=true
+        session.foreground {
+            if(active && !isFinishing && !isDestroyed){
+                if(!session.current().allowsHome)finish() else refresh()
+            }
+        }
+        if(isFinishing || !session.current().allowsHome){finish();return}
         AppOpsCatalogCache.preferences(this).registerOnSharedPreferenceChangeListener(listener)
         try {
             catalog=LauncherAppCatalog.open(this,main){ if(active)refresh() }.also {it.start()}
         }catch(_:Exception){catalog=null;message("暂时无法读取已安装应用")}
-        session.foreground {if(active){if(!session.current().allowsHome)finish() else refresh()}}
         session.refreshAsync {if(active)refresh()}
         refresh()
     }
