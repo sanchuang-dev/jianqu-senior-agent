@@ -100,6 +100,10 @@ internal object AppOpsScheduler {
             fun current() = !stopped() && prefs.getString(SCOPE,null) == scope && identity(context)?.second == scope &&
                 (store.credential() as? CredentialRead.Present)?.credential?.token == credential.token
             if(!current()) return AppOpsWire.Result.Rejected("identity_changed")
+            // License refresh shares the existing background cycle; never grants a task permit.
+            try { LeaseSync.refreshInWorker(context,store,credential,::current) }
+            catch (_: Exception) { /* Maintenance remains independent of lease sync failure. */ }
+            if(!current()) return AppOpsWire.Result.Rejected("identity_changed")
             val journal = AppOpsJournal(AtomicAppOpsStorage(context,scope),scope)
             val client = DeviceHttpsClient(store.binding)
             val result = try {

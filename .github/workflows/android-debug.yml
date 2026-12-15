@@ -52,6 +52,8 @@ jobs:
         env:
           JIANQU_TEST_API_BASE_URL: ${{ vars.JIANQU_TEST_API_BASE_URL }}
           JIANQU_PROD_API_BASE_URL: ${{ vars.JIANQU_PROD_API_BASE_URL }}
+          JIANQU_TEST_LICENSE_PUBLIC_KEYS: ${{ vars.JIANQU_TEST_LICENSE_PUBLIC_KEYS }}
+          JIANQU_PROD_LICENSE_PUBLIC_KEYS: ${{ vars.JIANQU_PROD_LICENSE_PUBLIC_KEYS }}
         run: python3 scripts/ci/android_build.py prepare
       - name: Run selected quality and build tasks
         shell: bash

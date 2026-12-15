@@ -81,6 +81,11 @@ class IdentityInstrumentation : Instrumentation() {
                 })
                 return
             }
+            if (arguments.getString("phase") in setOf("leaseWrite","leaseRead")) {
+                AdmissionDeviceChecks.persistence(this,targetContext,pending,arguments.getString("phase")!!,::verify)
+                finish(Activity.RESULT_OK,Bundle().apply { putString("stream","LEASE_PERSISTENCE_PASS phase="+arguments.getString("phase")+" pid="+Process.myPid()) })
+                return
+            }
             if (arguments.getString("phase") == "admission") {
                 AdmissionDeviceChecks.run(this, targetContext, pending, ::verify)
                 finish(Activity.RESULT_OK, Bundle().apply {

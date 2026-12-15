@@ -11,7 +11,9 @@ internal sealed interface AdmissionResult {
         val state: RemoteLeaseState,
         val serverTime: Long,
         val leaseExpiresAt: Long?,
-        val revision: Long
+        val revision: Long,
+        val license: String? = null,
+        val nonce: String? = null
     ) : AdmissionResult
     class Rejected(val reason: AdmissionRejection) : AdmissionResult
     class Failed(val reason: AdmissionFailure, val retrySeconds: Long = 0) : AdmissionResult
