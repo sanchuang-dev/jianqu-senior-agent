@@ -14,6 +14,7 @@ import java.util.concurrent.locks.ReentrantLock
  * formal TEST/PROD builds use their locked environment and server-side task authority. */
 internal object AppOpsScheduler {
     private const val SCOPE = "scope"
+    private const val COMPLETION_TASK = "completion_task"
     private const val CONTROL = "app_ops_isolated_test"
     private val lock = ReentrantLock()
     // Android's CONNECTED constraint also requires system internet validation
@@ -82,14 +83,31 @@ internal object AppOpsScheduler {
             .setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,60,TimeUnit.SECONDS).build()
         WorkManager.getInstance(context).enqueueUniqueWork(immediateName(scope),ExistingWorkPolicy.KEEP,work)
     }
+    /** Append rather than KEEP: a fast installer callback can arrive before the
+     * submitting worker has acknowledged SUBMITTED and returned. */
+    fun enqueueCompletion(context: Context, scope: String, taskId: String): Operation? {
+        if(parseDeviceUuid(taskId)==null || control(context).getString(SCOPE,null)!=scope ||
+            identity(context)?.second!=scope || !control(context).getBoolean("execute-$scope",false)) return null
+        val work = OneTimeWorkRequestBuilder<AppOpsWorker>()
+            .setInputData(workDataOf(SCOPE to scope, COMPLETION_TASK to taskId))
+            .setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,60,TimeUnit.SECONDS).build()
+        return WorkManager.getInstance(context).enqueueUniqueWork(immediateName(scope),ExistingWorkPolicy.APPEND_OR_REPLACE,work)
+    }
     fun catalog(context: Context): AppOpsCatalogCache.Snapshot? {
         val (store,scope)=identity(context) ?: return null
         if(control(context).getString(SCOPE,null)!=scope) return null
         val credential=(store.credential() as? CredentialRead.Present)?.credential ?: return null
         return AppOpsCatalogCache.read(context,scope,credential)
     }
-    fun run(context: Context, scope: String, stopped: () -> Boolean): AppOpsWire.Result {
-        if(!lock.tryLock()) return AppOpsWire.Result.Rejected("busy")
+    fun run(context: Context, scope: String, completionTask: String? = null, stopped: () -> Boolean): AppOpsWire.Result {
+        if(completionTask == null) {
+            if(!lock.tryLock()) return AppOpsWire.Result.Rejected("busy")
+        } else {
+            // The periodic worker uses the same lock but is not in the immediate work chain.
+            // Wait for it instead of silently dropping a real completion signal.
+            try { lock.lockInterruptibly() }
+            catch(_: InterruptedException) { Thread.currentThread().interrupt(); return AppOpsWire.Result.Rejected("busy") }
+        }
         try {
             val (store,currentScope) = identity(context) ?: return AppOpsWire.Result.Rejected("identity_changed")
             val prefs = control(context)
@@ -101,7 +119,7 @@ internal object AppOpsScheduler {
                 (store.credential() as? CredentialRead.Present)?.credential?.token == credential.token
             if(!current()) return AppOpsWire.Result.Rejected("identity_changed")
             // License refresh shares the existing background cycle; never grants a task permit.
-            try { LeaseSync.refreshInWorker(context,store,credential,::current) }
+            try { if(completionTask == null) LeaseSync.refreshInWorker(context,store,credential,::current) }
             catch (_: Exception) { /* Maintenance remains independent of lease sync failure. */ }
             if(!current()) return AppOpsWire.Result.Rejected("identity_changed")
             val journal = AppOpsJournal(AtomicAppOpsStorage(context,scope),scope)
@@ -118,7 +136,7 @@ internal object AppOpsScheduler {
                 },
                     { names -> AppOpsObservations.poll(context,names) },
                     execute=executor?.let { it::advance },
-                    retire=executor?.let { it::retire }).run()
+                    retire=executor?.let { it::retire }).run(completionTask)
             } finally { client.close() }
             if(current()) {
                 if(result is AppOpsWire.Result.IdentityRejected) {
@@ -153,7 +171,9 @@ class AppOpsWorker(context: Context, parameters: WorkerParameters): Worker(conte
     override fun doWork(): Result {
         val scope = inputData.getString("scope") ?: return Result.failure()
         if(!scope.matches(Regex("[a-f0-9]{64}"))) return Result.failure()
-        return when(val r = AppOpsScheduler.run(applicationContext,scope){ isStopped }) {
+        val completionTask = inputData.getString("completion_task")
+        if(completionTask!=null && parseDeviceUuid(completionTask)==null) return Result.failure()
+        return when(val r = AppOpsScheduler.run(applicationContext,scope,completionTask){ isStopped }) {
             AppOpsWire.Result.Network -> if(runAttemptCount < 2) Result.retry() else Result.success()
             is AppOpsWire.Result.Rejected -> if(r.code == "server" && runAttemptCount < 2) Result.retry() else Result.success()
             else -> Result.success()
