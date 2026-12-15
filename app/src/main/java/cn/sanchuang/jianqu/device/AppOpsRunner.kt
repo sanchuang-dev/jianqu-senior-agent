@@ -20,23 +20,34 @@ internal class AppOpsRunner(
         return (result as? AppOpsWire.Result.Success)?.body ?: throw Stopped(result)
     }
 
-    fun run(): AppOpsWire.Result {
+    fun run(completionTask: String? = null): AppOpsWire.Result {
         return try {
             var record = journal.load()
+            // A delayed callback is only a wake-up for its original task, never a new claim.
+            if(completionTask != null && record?.task?.let(AppOpsWire::taskId) != completionTask)
+                return AppOpsWire.Result.Rejected("stale_callback")
             if(record != null) {
                 val id = AppOpsWire.taskId(record.task)
                 val pending = record.pendingReceipt
+                val reply: JsonObject
                 if(pending != null) {
                     // Persisted event ID/body are reused exactly after process/network failure.
-                    val reply = call(AppOpsWire.Route.RECEIPT,id,pending)
+                    reply = call(AppOpsWire.Route.RECEIPT,id,pending)
                     record = journal.acknowledge(requireNotNull(AppOpsWire.task(reply)))
                 } else {
-                    record = journal.accept(requireNotNull(AppOpsWire.task(call(AppOpsWire.Route.TASK,id))))
+                    reply = call(AppOpsWire.Route.TASK,id)
+                    record = journal.accept(requireNotNull(AppOpsWire.task(reply)))
                 }
                 if(AppOpsWire.status(record.task) in AppOpsWire.terminal) {
                     retire?.invoke(record)
                     journal.retire()
                     record = null
+                }
+                if(completionTask != null) {
+                    // The system has already returned a result. No catalog/poll round trip is needed
+                    // to reconcile this exact durable task and acknowledge its remaining receipts.
+                    val outcome = if(record != null) execute?.invoke() else null
+                    return outcome ?: AppOpsWire.Result.Success(reply)
                 }
             }
             val catalog = call(AppOpsWire.Route.CATALOG)
