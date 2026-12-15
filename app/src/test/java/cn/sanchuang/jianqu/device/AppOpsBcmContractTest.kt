@@ -35,7 +35,8 @@ class AppOpsBcmContractTest {
             assertTrue("actual backend response "+route,decode(credential) is AppOpsWire.Result.Success)
             assertSame(AppOpsWire.Result.InvalidResponse,decode(wrong))
         }
-        assertEquals(AppOpsWire.Route.entries.toSet(),routes)
+        // Historical 339c2ba capture predates the classified view; new projection has its own tests.
+        assertEquals(AppOpsWire.Route.entries.toSet()-AppOpsWire.Route.CLASSIFIED_CATALOG,routes)
         assertEquals(17,responses.size)
     }
 }
