@@ -218,4 +218,139 @@ class AppOpsWireTest {
         assertEquals(AppOpsWire.Result.Rejected("identity_changed"),late.run())
         assertNull(journal.load())
     }
+
+    private fun manifest(key: String, name: String): JsonObject {
+        val row = buildJsonObject {
+            put("appId",appId); put("versionId",versionId); put("packageName",name)
+        }
+        val data = buildJsonObject { put("distributionId",key); put("items",JsonArray(listOf(row))) }
+        return JsonObject(envelope(AppOpsWire.Route.DISTRIBUTION).minus("task") + ("distribution" to data))
+    }
+
+    @Test fun distributionValidatesScopeAndItems() {
+        val route = AppOpsWire.Route.DISTRIBUTION
+        val body = manifest(taskId,"com.example.one").toString()
+        assertTrue(decode(route,body) is AppOpsWire.Result.Success)
+        for (invalid in listOf(body.replace(id,requestId),body.replace(taskId,"bad"),
+            body.replace("com.example.one","bad/name"),body.replace("TEST","PROD"),
+            body.replace("versionId","extra"))) {
+            assertSame(AppOpsWire.Result.InvalidResponse,decode(route,invalid))
+        }
+        assertEquals(AppOpsWire.Result.Rejected("distribution_unsupported"),decode(route,"",404))
+        assertSame(AppOpsWire.Result.InvalidResponse,decode(AppOpsWire.Route.POLL,"",404))
+    }
+
+    @Test fun replacedDistributionRefreshesBeforeClaimAndTerminalFailureContinues() {
+        val journal = AppOpsJournal(MemoryStorage(),"scope")
+        val seen = mutableListOf<List<String>>()
+        val polls = mutableListOf<String?>()
+        var wakes = 0
+        val runner = AppOpsRunner(journal,{true},{route,key,_ ->
+            when(route) {
+                AppOpsWire.Route.CATALOG -> AppOpsWire.Result.Success(envelope(route))
+                AppOpsWire.Route.DISTRIBUTION -> AppOpsWire.Result.Success(
+                    if(polls.isEmpty()) manifest(id,"com.example.old") else manifest(requestId,"com.example.test"))
+                AppOpsWire.Route.POLL -> {
+                    polls.add(key)
+                    if(key == id) AppOpsWire.Result.Rejected("conflict")
+                    else AppOpsWire.Result.Success(envelope(route))
+                }
+                else -> error("unexpected request")
+            }
+        },{ seen.add(it); buildJsonObject {} },execute={
+            journal.stage(AppOpsJournal.event(1,"FAILED","NETWORK"))
+            journal.acknowledge(task("FAILED",1))
+            null
+        },continueQueue={ wakes++ })
+        assertTrue(runner.run() is AppOpsWire.Result.Success)
+        assertEquals(listOf(id,requestId),polls)
+        assertEquals(listOf(listOf("com.example.old"),listOf("com.example.test")),seen)
+        assertEquals(1,wakes)
+        assertNull(journal.load())
+        assertEquals(AppOpsWire.Result.Rejected("stale_callback"),runner.run(taskId))
+        assertEquals(1,wakes)
+    }
+
+    @Test fun legacyServerStillPollsButTransportFailureNeverClaims() {
+        var polls = 0
+        var result: AppOpsWire.Result = AppOpsWire.Result.Network
+        val runner = AppOpsRunner(AppOpsJournal(MemoryStorage(),"scope"),{true},{route,key,_ ->
+            when(route) {
+                AppOpsWire.Route.CATALOG -> AppOpsWire.Result.Success(envelope(route))
+                AppOpsWire.Route.DISTRIBUTION -> result
+                AppOpsWire.Route.POLL -> {
+                    assertNull(key); polls++
+                    AppOpsWire.Result.Success(envelope(route,null))
+                }
+                else -> error("unexpected request")
+            }
+        },{ buildJsonObject {} },execute={error("no task")})
+        assertSame(result,runner.run())
+        assertEquals(0,polls)
+        result = AppOpsWire.Result.Rejected("distribution_unsupported")
+        assertTrue(runner.run() is AppOpsWire.Result.Success)
+        assertEquals(1,polls)
+    }
+
+    @Test fun callbackWakeReplaysSubmissionReceiptAndReconcilesWithoutPolling() {
+        val store=MemoryStorage()
+        val journal=AppOpsJournal(store,"scope")
+        journal.accept(task("READY",2))
+        journal.prepareSession(17)
+        journal.accept(task("AUTHORIZED",2))
+        journal.markSubmitIntent()
+        val event=AppOpsJournal.event(3,"SUBMITTED",null,sessionId=17)
+        journal.stage(event)
+        val calls=mutableListOf<AppOpsWire.Route>()
+        var executions=0
+        var current=true
+        var failNetwork=true
+        fun runner()=AppOpsRunner(journal,{current},{route,id,body ->
+            calls.add(route)
+            assertEquals(AppOpsWire.Route.RECEIPT,route)
+            assertEquals(taskId,id)
+            assertEquals(event,body)
+            if(failNetwork) AppOpsWire.Result.Network
+            else AppOpsWire.Result.Success(envelope(route,task("SUBMITTED",3)))
+        },{error("completion must not poll")},execute={
+            assertTrue(journal.load()!!.submitIntent)
+            assertNull(journal.load()!!.pendingReceipt)
+            assertEquals("SUBMITTED",AppOpsWire.status(journal.load()!!.task))
+            executions++
+            null
+        })
+        assertEquals(AppOpsWire.Result.Rejected("stale_callback"),runner().run(UUID.randomUUID().toString()))
+        assertTrue(calls.isEmpty())
+        assertSame(AppOpsWire.Result.Network,runner().run(taskId))
+        assertEquals(0,executions)
+        assertEquals(event,journal.load()!!.pendingReceipt)
+        failNetwork=false
+        assertTrue(runner().run(taskId) is AppOpsWire.Result.Success)
+        assertEquals(1,executions)
+        assertEquals(listOf(AppOpsWire.Route.RECEIPT,AppOpsWire.Route.RECEIPT),calls)
+        current=false
+        assertEquals(AppOpsWire.Result.Rejected("identity_changed"),runner().run(taskId))
+        assertEquals(1,executions)
+    }
+
+    @Test fun lateCompletionOfTerminalTaskRetiresWithoutClaimingAnother() {
+        val journal=AppOpsJournal(MemoryStorage(),"scope")
+        journal.accept(task("SUCCEEDED",5))
+        var retired=0
+        val calls=mutableListOf<AppOpsWire.Route>()
+        val runner=AppOpsRunner(journal,{true},{route,id,_ ->
+            assertEquals(AppOpsWire.Route.TASK,route)
+            assertEquals(taskId,id)
+            calls.add(route)
+            AppOpsWire.Result.Success(envelope(route,task("SUCCEEDED",5)))
+        },{error("completion must not poll")},execute={error("terminal must not execute")},retire={
+            assertEquals(taskId,AppOpsWire.taskId(it.task))
+            retired++
+        })
+        assertTrue(runner.run(taskId) is AppOpsWire.Result.Success)
+        assertEquals(1,retired)
+        assertNull(journal.load())
+        assertEquals(AppOpsWire.Result.Rejected("stale_callback"),runner.run(taskId))
+        assertEquals(listOf(AppOpsWire.Route.TASK),calls)
+    }
 }

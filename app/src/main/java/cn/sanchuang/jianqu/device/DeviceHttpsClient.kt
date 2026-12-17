@@ -237,7 +237,11 @@ internal class DeviceHttpsClient(private val binding: DeviceBinding) {
         val path = when (route) {
             AppOpsWire.Route.CATALOG -> "/app-ops/catalog"
             AppOpsWire.Route.CLASSIFIED_CATALOG -> "/app-ops/catalog?view=classified"
-            AppOpsWire.Route.POLL -> "/app-ops/poll"
+            AppOpsWire.Route.DISTRIBUTION -> "/app-ops/distribution"
+            AppOpsWire.Route.POLL -> if (taskId == null) "/app-ops/poll" else {
+                require(parseDeviceUuid(taskId) != null)
+                "/app-ops/poll?distributionId=$taskId"
+            }
             AppOpsWire.Route.TASK, AppOpsWire.Route.AUTHORIZE, AppOpsWire.Route.RECEIPT -> {
                 require(taskId != null && parseDeviceUuid(taskId) != null)
                 "/app-ops/tasks/" + taskId + when(route) {

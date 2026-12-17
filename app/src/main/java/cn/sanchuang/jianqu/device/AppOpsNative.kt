@@ -131,7 +131,8 @@ internal class AppOpsNative(private val context: Context, private val scope: Str
 }
 
 /** A callback can only record evidence for the exact locally journaled task/session.
- * It never starts confirmation UI, consumes a permit or mutates the task journal. */
+ * It only wakes the existing worker after evidence is durable; never starts confirmation UI,
+ * consumes a permit or mutates the task journal. */
 class AppOpsResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if(intent.action!="cn.sanchuang.jianqu.APP_OPS_RESULT") return
@@ -153,7 +154,21 @@ class AppOpsResultReceiver : BroadcastReceiver() {
             val storage=AppOpsSystemEvidence(context,scope,taskId)
             // A later pending callback must never overwrite a final callback.
             val old=storage.read()
-            if(old==null || old==PackageInstaller.STATUS_PENDING_USER_ACTION) storage.write(status)
+            if(old!=status && (old==null || old==PackageInstaller.STATUS_PENDING_USER_ACTION)) {
+                storage.write(status)
+                // Keep the receiver alive until WorkManager has persisted the wake-up.
+                // The durable result remains available to periodic recovery if scheduling fails.
+                val pending = goAsync()
+                try {
+                    val operation = AppOpsScheduler.enqueueCompletion(context,scope,taskId)
+                    if(operation==null) pending.finish()
+                    else operation.result.addListener({
+                        try { operation.result.get() }
+                        catch(e: Exception) { android.util.Log.w("JianquAppOps","Completion wake failed; recovery required: "+e.javaClass.simpleName) }
+                        finally { pending.finish() }
+                    }, java.util.concurrent.Executor { it.run() })
+                } catch(e: Exception) { pending.finish(); throw e }
+            }
         } catch(e: Exception) { android.util.Log.w("JianquAppOps","System result could not be recorded; recovery required: "+e.javaClass.simpleName) }
     }
 }

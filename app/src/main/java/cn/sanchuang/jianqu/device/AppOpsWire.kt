@@ -2,7 +2,7 @@ package cn.sanchuang.jianqu.device
 
 import kotlinx.serialization.json.*
 
-/** Client projection of BCM contracts/src/app-ops-task.ts at 339c2ba; not a second protocol. */
+/** Client projection of BCM contracts/src/app-ops-task.ts including BCM #64; not a second protocol. */
 internal object AppOpsWire {
     private const val MAX_SAFE = 9007199254740991L
     private val json = Json { isLenient = false }
@@ -12,7 +12,7 @@ internal object AppOpsWire {
     val terminal = setOf("SUCCEEDED","FAILED","CANCELLED","ABANDONED")
     private val statuses = terminal + setOf("QUEUED","CLAIMED","DOWNLOADING","READY","AUTHORIZED","AWAITING_USER","SUBMITTED","VERIFYING","UNKNOWN")
     private val reasons = setOf("NO_CHANGE","INVALID_APK","HASH_MISMATCH","SIGNATURE_MISMATCH","VERSION_CONFLICT","INCOMPATIBLE","INSUFFICIENT_STORAGE","PERMISSION_REQUIRED","USER_CANCELLED","NOT_MANAGED","NETWORK","STOP_REQUESTED","AUTH_REVOKED","SYSTEM_FAILURE","STATE_UNKNOWN")
-    enum class Route { CATALOG, CLASSIFIED_CATALOG, POLL, TASK, AUTHORIZE, RECEIPT }
+    enum class Route { CATALOG, CLASSIFIED_CATALOG, DISTRIBUTION, POLL, TASK, AUTHORIZE, RECEIPT }
     sealed interface Result {
         data class Success(val body: JsonObject): Result
         data class IdentityRejected(val reason: AdmissionRejection): Result
@@ -107,6 +107,25 @@ internal object AppOpsWire {
     fun receiptSeq(r: JsonObject) = r.number("eventSeq",1)
     fun packageOf(t: JsonObject) = t.packageName("packageName")
     fun task(envelope: JsonObject): JsonObject? = envelope.nullable("task"){ validateTask(field(it).obj()) }
+    data class Distribution(val id: String, val packages: List<String>)
+
+    fun distribution(envelope: JsonObject): Distribution? = envelope.nullable("distribution") { key ->
+        val manifest = field(key).obj()
+        manifest.exact("distributionId", "items")
+        val items = manifest.field("items").arr()
+        require(items.size <= 50)
+        val apps = mutableSetOf<String>()
+        val packages = items.map { item ->
+            val row = item.obj()
+            row.exact("appId", "versionId", "packageName")
+            require(apps.add(row.uuid("appId")))
+            row.uuid("versionId")
+            row.packageName("packageName")
+        }
+        require(packages.distinct().size == packages.size)
+        Distribution(manifest.uuid("distributionId"), packages)
+    }
+
     fun catalogNames(envelope: JsonObject): List<String> = envelope.field("apps").arr().filter { it.obj()["category"]==JsonPrimitive("LIFE_BENEFITS") }.map { it.obj().packageName("packageName") }
     fun validateCatalog(c:DeviceCredential,body:JsonObject):JsonObject = body.also { validateEnvelope(c,Route.CLASSIFIED_CATALOG,it,null,null) }
     private fun validateEnvelope(c: DeviceCredential, route: Route, o: JsonObject, expectedTask: String?, expectedEvent: String?) {
@@ -137,6 +156,7 @@ internal object AppOpsWire {
                     number("sortOrder"); uuid("versionId"); number("versionCode",1)
                 } }
             }
+            Route.DISTRIBUTION -> { o.exact(*fields, "distribution"); distribution(o) }
             Route.POLL -> { o.exact(*fields,"appOpsEnabled","task"); o.bool("appOpsEnabled"); task(o) }
             Route.TASK,Route.RECEIPT -> {
                 o.exact(*fields,"task")
@@ -152,6 +172,9 @@ internal object AppOpsWire {
     }
     fun decode(c: DeviceCredential, route: Route, status: Int, requestId: String?, noStore: Boolean,
                isJson: Boolean, retryAfter: String?, body: String, expectedTask: String? = null, expectedEvent: String? = null): Result {
+        // Pre-#64 TEST ingress returns a bare 404 for the optional endpoint.
+        if (route == Route.DISTRIBUTION && status == 404 && body.isEmpty())
+            return Result.Rejected("distribution_unsupported")
         if (status in 500..599) return Result.Rejected("server")
         return try {
             require(noStore && isJson && requestId != null && parseDeviceUuid(requestId) != null)
