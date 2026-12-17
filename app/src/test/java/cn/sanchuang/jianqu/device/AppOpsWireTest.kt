@@ -218,4 +218,66 @@ class AppOpsWireTest {
         assertEquals(AppOpsWire.Result.Rejected("identity_changed"),late.run())
         assertNull(journal.load())
     }
+
+    @Test fun callbackWakeReplaysSubmissionReceiptAndReconcilesWithoutPolling() {
+        val store=MemoryStorage()
+        val journal=AppOpsJournal(store,"scope")
+        journal.accept(task("READY",2))
+        journal.prepareSession(17)
+        journal.accept(task("AUTHORIZED",2))
+        journal.markSubmitIntent()
+        val event=AppOpsJournal.event(3,"SUBMITTED",null,sessionId=17)
+        journal.stage(event)
+        val calls=mutableListOf<AppOpsWire.Route>()
+        var executions=0
+        var current=true
+        var failNetwork=true
+        fun runner()=AppOpsRunner(journal,{current},{route,id,body ->
+            calls.add(route)
+            assertEquals(AppOpsWire.Route.RECEIPT,route)
+            assertEquals(taskId,id)
+            assertEquals(event,body)
+            if(failNetwork) AppOpsWire.Result.Network
+            else AppOpsWire.Result.Success(envelope(route,task("SUBMITTED",3)))
+        },{error("completion must not poll")},execute={
+            assertTrue(journal.load()!!.submitIntent)
+            assertNull(journal.load()!!.pendingReceipt)
+            assertEquals("SUBMITTED",AppOpsWire.status(journal.load()!!.task))
+            executions++
+            null
+        })
+        assertEquals(AppOpsWire.Result.Rejected("stale_callback"),runner().run(UUID.randomUUID().toString()))
+        assertTrue(calls.isEmpty())
+        assertSame(AppOpsWire.Result.Network,runner().run(taskId))
+        assertEquals(0,executions)
+        assertEquals(event,journal.load()!!.pendingReceipt)
+        failNetwork=false
+        assertTrue(runner().run(taskId) is AppOpsWire.Result.Success)
+        assertEquals(1,executions)
+        assertEquals(listOf(AppOpsWire.Route.RECEIPT,AppOpsWire.Route.RECEIPT),calls)
+        current=false
+        assertEquals(AppOpsWire.Result.Rejected("identity_changed"),runner().run(taskId))
+        assertEquals(1,executions)
+    }
+
+    @Test fun lateCompletionOfTerminalTaskRetiresWithoutClaimingAnother() {
+        val journal=AppOpsJournal(MemoryStorage(),"scope")
+        journal.accept(task("SUCCEEDED",5))
+        var retired=0
+        val calls=mutableListOf<AppOpsWire.Route>()
+        val runner=AppOpsRunner(journal,{true},{route,id,_ ->
+            assertEquals(AppOpsWire.Route.TASK,route)
+            assertEquals(taskId,id)
+            calls.add(route)
+            AppOpsWire.Result.Success(envelope(route,task("SUCCEEDED",5)))
+        },{error("completion must not poll")},execute={error("terminal must not execute")},retire={
+            assertEquals(taskId,AppOpsWire.taskId(it.task))
+            retired++
+        })
+        assertTrue(runner.run(taskId) is AppOpsWire.Result.Success)
+        assertEquals(1,retired)
+        assertNull(journal.load())
+        assertEquals(AppOpsWire.Result.Rejected("stale_callback"),runner.run(taskId))
+        assertEquals(listOf(AppOpsWire.Route.TASK),calls)
+    }
 }

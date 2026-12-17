@@ -204,8 +204,7 @@ internal class AppOpsExecutor(
         if(state=="AUTHORIZED") {
             if(result==null && !recovered) { receipt("UNKNOWN","STATE_UNKNOWN");return }
             state=AppOpsWire.status(receipt("SUBMITTED").task)
-            // A healthy new build can finish its existing recovery in this cycle.
-            if(!recovered) return
+            // A real callback or healthy new build can advance the ordered receipts immediately.
         }
         if(result==PackageInstaller.STATUS_PENDING_USER_ACTION) {
             if(state=="SUBMITTED" && r.sessionId!=null) receipt("AWAITING_USER")
@@ -234,11 +233,9 @@ internal class AppOpsExecutor(
         if(state=="UNKNOWN" && !expected(task,p,systemSuccess=true)) return
         if(state=="AWAITING_USER") {
             state=AppOpsWire.status(receipt("SUBMITTED").task)
-            if(!recovered) return
         }
         if(state in setOf("SUBMITTED","UNKNOWN")) {
             state=AppOpsWire.status(receipt("VERIFYING",observed=if(self) p else null,systemStatus=if(self) result else null).task)
-            if(!recovered) return
         }
         if(state!="VERIFYING") return
         if(self) {
@@ -252,12 +249,15 @@ internal class AppOpsExecutor(
             receipt("SUCCEEDED",observed=fresh,systemStatus=freshResult,health=health)
             return
         }
-        if(!expected(task,p,systemSuccess=true)) { receipt("UNKNOWN","STATE_UNKNOWN",p);return }
+        // The server has acknowledged VERIFYING. Re-observe the actual package rather
+        // than attesting the snapshot taken before that network round trip.
+        val fresh=observation(task)
+        if(!expected(task,fresh,systemSuccess=true)) { receipt("UNKNOWN","STATE_UNKNOWN",fresh);return }
         if(action(task)=="UNINSTALL") managed.remove(task)
         else {
-            if(p.installer!=appContext.packageName) { receipt("UNKNOWN","STATE_UNKNOWN",p);return }
-            managed.record(task,p)
+            if(fresh.installer!=appContext.packageName) { receipt("UNKNOWN","STATE_UNKNOWN",fresh);return }
+            managed.record(task,fresh)
         }
-        receipt("SUCCEEDED",observed=p,systemStatus=PackageInstaller.STATUS_SUCCESS)
+        receipt("SUCCEEDED",observed=fresh,systemStatus=PackageInstaller.STATUS_SUCCESS)
     }
 }
