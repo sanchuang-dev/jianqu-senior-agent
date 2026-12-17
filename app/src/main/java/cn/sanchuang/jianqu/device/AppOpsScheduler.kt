@@ -77,11 +77,12 @@ internal object AppOpsScheduler {
         WorkManager.getInstance(context).cancelUniqueWork(periodicName(scope))
         WorkManager.getInstance(context).cancelUniqueWork(immediateName(scope))
     }
-    fun enqueue(context: Context, scope: String) {
+    fun enqueue(context: Context, scope: String, afterTerminal: Boolean = false) {
         if(control(context).getString(SCOPE,null) != scope || identity(context)?.second != scope) return
         val work = OneTimeWorkRequestBuilder<AppOpsWorker>().setInputData(input(scope))
             .setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,60,TimeUnit.SECONDS).build()
-        WorkManager.getInstance(context).enqueueUniqueWork(immediateName(scope),ExistingWorkPolicy.KEEP,work)
+        val policy = if (afterTerminal) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP
+        WorkManager.getInstance(context).enqueueUniqueWork(immediateName(scope),policy,work)
     }
     /** Append rather than KEEP: a fast installer callback can arrive before the
      * submitting worker has acknowledged SUBMITTED and returned. */
@@ -136,7 +137,8 @@ internal object AppOpsScheduler {
                 },
                     { names -> AppOpsObservations.poll(context,names) },
                     execute=executor?.let { it::advance },
-                    retire=executor?.let { it::retire }).run(completionTask)
+                    retire=executor?.let { it::retire },
+                    continueQueue={ enqueue(context, scope, afterTerminal = true) }).run(completionTask)
             } finally { client.close() }
             if(current()) {
                 if(result is AppOpsWire.Result.IdentityRejected) {
