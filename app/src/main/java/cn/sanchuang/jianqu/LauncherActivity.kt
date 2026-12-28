@@ -34,7 +34,9 @@ import cn.sanchuang.jianqu.environment.EnvironmentSession
 import cn.sanchuang.jianqu.admission.LeaseGateView
 import cn.sanchuang.jianqu.admission.EmergencyGuidance
 import cn.sanchuang.jianqu.device.PairingPresentation
+import cn.sanchuang.jianqu.home.CompanionEntry
 import cn.sanchuang.jianqu.home.HomeAction
+import cn.sanchuang.jianqu.home.XiaonuanVoice
 import cn.sanchuang.jianqu.home.HomeScreen
 import cn.sanchuang.jianqu.settings.SettingsScreen
 import cn.sanchuang.jianqu.system.apps.HomeAppSearchDialog
@@ -263,6 +265,9 @@ class LauncherActivity : Activity() {
         if (next.allowsHome) showHome() else renderGate(next)
     }
 
+    private val companionEntry: CompanionEntry
+        get() = CompanionEntry.resolve(session.environment, session.allowsPrototype)
+
     private fun showHome() {
         if (!admit()) return
         homeSearch?.dismiss()
@@ -289,12 +294,20 @@ class LauncherActivity : Activity() {
                     startActivity(Intent(this, WeatherActivity::class.java))
                 }
             },
-            onCompanion = {
-                if (admit() && prototypeAvailable()) startActivity(Intent(this, DemoActivity::class.java)
-                    .putExtra(DemoActivity.EXTRA_OPEN_CHAT, true))
-            }
+            companionDescription = companionEntry.description,
+            onCompanion = ::openCompanion
         )
         setContentView(screen.render())
+    }
+
+    private fun openCompanion() {
+        if (!resumed || page != Page.HOME || !admit()) return
+        when (companionEntry) {
+            CompanionEntry.TEST_VOICE -> XiaonuanVoice.open(this)
+            CompanionEntry.PROTOTYPE -> startActivity(Intent(this, DemoActivity::class.java)
+                .putExtra(DemoActivity.EXTRA_OPEN_CHAT, true))
+            CompanionEntry.UNAVAILABLE -> prototypeAvailable()
+        }
     }
 
     private fun openQuickAction(destination: HomeAction) {
@@ -352,7 +365,7 @@ class LauncherActivity : Activity() {
             onAbout = {
                 if (admit()) AlertDialog.Builder(this)
                     .setTitle("见趣 · 闺蜜机")
-                    .setMessage("版本 $version\n\n当前为预览版本，小暖与租赁尚未接入真实服务。")
+                    .setMessage("版本 $version\n\n" + companionEntry.about)
                     .setPositiveButton("知道了", null)
                     .show()
             }

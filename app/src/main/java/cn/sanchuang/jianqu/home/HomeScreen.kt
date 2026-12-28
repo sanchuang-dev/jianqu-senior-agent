@@ -34,6 +34,7 @@ internal class HomeScreen(
     private val onSearch: () -> Unit,
     private val onSos: () -> Unit,
     private val onWeather: () -> Unit,
+    private val companionDescription: String,
     private val onCompanion: () -> Unit
 ) {
     private val ui = JianquColors(activity)
@@ -252,7 +253,7 @@ internal class HomeScreen(
         gravity = Gravity.CENTER
         setPadding(dp(JianquSpacing.space8Dp), dp(JianquSpacing.space8Dp), dp(JianquSpacing.space8Dp), dp(JianquSpacing.space8Dp))
         background = glass.surface(this)
-        contentDescription = "小暖，进入本地模拟陪伴交互"
+        contentDescription = companionDescription
         isFocusable = true
         setOnClickListener { onCompanion() }
         val iconSize = homeLayout.panelIconDp
